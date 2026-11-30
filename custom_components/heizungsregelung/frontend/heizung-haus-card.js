@@ -1,5 +1,5 @@
 /* heizung-haus-card – Hausschnitt-Dashboard der Integration „Heizungsregelung“ */
-const HHC_VERSION = '0.5.0';
+const HHC_VERSION = '0.6.0';
 
 const HHC_ICON = {
   flame: '<path d="M12 3c1 3 4 5 4 9a4 4 0 0 1-8 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 0-8z"/>',
@@ -224,6 +224,14 @@ class HeizungHausCard extends HTMLElement {
           if (cool != null) out.notes.push({ c: '', t: '↘ AUSKÜHLUNG ' + hhcFmt(cool, 1) + ' K/H' });
         }
       }
+      const preId = this._e(r.room_id + '_vorheizen');
+      if (preId && !away && !off) {
+        const ps = this._s(preId);
+        if (ps && ps.state && ps.state !== 'unknown' && ps.state !== 'unavailable') {
+          const zt = ps.attributes.ziel_temperatur;
+          out.notes.push({ c: 'ora', t: 'VORHEIZEN AB ' + hhcTime(ps.state) + (zt != null ? ' · ' + hhcFmt(zt, 1) + ' °C' : '') + (ps.attributes.erreichbar === false ? ' · KNAPP' : '') });
+        }
+      }
       const lead = this._attr(this._e('heizbedarf'), 'fuehrender_raum');
       const bedarf = this._n(this._e('heizbedarf'));
       if (!away && lead && lead === r.name && bedarf != null && bedarf > 0) out.notes.push({ c: 'ora', t: 'BESTIMMT DEN BEDARF' });
@@ -359,6 +367,12 @@ class HeizungHausCard extends HTMLElement {
 
     const eId = this._e('eingriffe_aktiv');
     const eOn = this._st(eId) === 'on';
+    const vId = this._e('vorheizen_aktiv');
+    const vOn = this._st(vId) === 'on';
+    const preRow = vId
+      ? '<div class="row2"><div><b class="t">VORAUSSCHAUEND AUFHEIZEN</b><span class="sub ' + (vOn ? 'cy' : 'yel') + '">' + (vOn ? (eOn ? 'STELLT RÄUME RECHTZEITIG HOCH' : 'AN · WIRKT MIT EINGRIFFEN') : 'NUR VORSCHLÄGE IM LOG') + '</span></div>' +
+        '<button class="sw ' + (vOn ? 'on cyan' : '') + '" data-action="toggle" data-arg="' + hhcEsc(vId) + '" aria-pressed="' + vOn + '" aria-label="Vorausschauend aufheizen ' + (vOn ? 'ausschalten' : 'einschalten') + '"><span></span></button></div>'
+      : '';
     const boiler = m.boiler;
     const now = boiler ? this._attr(boiler, 'temperature') : null;
     const calc = this._n(this._e('kessel_sollwert'));
@@ -381,6 +395,7 @@ class HeizungHausCard extends HTMLElement {
       '<section class="sec">' + this._head(regNo, 'REGELUNG') +
         '<div class="pan cut16 col"><div class="row2"><div><b class="t">EINGRIFFE AKTIV</b><span class="sub ' + (eOn ? 'cy' : 'yel') + '">' + (eOn ? 'REGELUNG STEUERT' : 'BEOBACHTUNG · SCHALTET NICHTS') + '</span></div>' +
         '<button class="sw ' + (eOn ? 'on cyan' : '') + '" data-action="eingriffe" aria-pressed="' + eOn + '" aria-label="Eingriffe ' + (eOn ? 'ausschalten' : 'einschalten') + '"><span></span></button></div>' +
+        preRow +
         '<div class="g2t"><div data-more="' + hhcEsc(boiler || '') + '"><span>KESSEL JETZT</span><b class="o">' + hhcFmt(now, 1) + ' °C</b></div><div data-more="' + hhcEsc(this._e('kessel_sollwert') || '') + '"><span>' + (eOn ? 'BERECHNET' : 'NEU BERECHNET') + '</span><b>' + hhcFmt(calc, 1) + ' °C</b></div></div></div></section>' +
       (log ? '<section class="sec">' + this._head(logNo, 'LOG') + '<ul class="log">' + log + '</ul></section>' : '') +
       '</aside>';

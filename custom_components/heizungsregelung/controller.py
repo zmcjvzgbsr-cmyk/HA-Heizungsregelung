@@ -24,7 +24,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import learn, logic
+from . import learn, logic, preheat
 from .const import (
     BEDARF_CLAMP,
     BEDARF_STABLE_SECONDS,
@@ -219,6 +219,7 @@ class Snapshot:
     room_targets: dict[str, float | None] = field(default_factory=dict)
     room_currents: dict[str, float | None] = field(default_factory=dict)
     learn: dict[str, dict[str, Any]] = field(default_factory=dict)
+    preheat: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class Controller:
@@ -257,6 +258,10 @@ class Controller:
         self._learn_hum: dict[str, learn.HumidityWatch] = {}
         self._learn_last_sample: datetime | None = None
         self._learn_count = 0
+        self.preheat_enabled = False
+        self.preheat_cal: dict[str, preheat.Calibration] = {k: preheat.Calibration() for k in self.learners}
+        self._preheat_done: dict[str, datetime] = {}
+        self._prev_targets: dict[str, float | None] = {}
         self.log: deque[str] = deque(maxlen=25)
 
         self._last_boiler_eval: datetime | None = None
@@ -301,6 +306,8 @@ class Controller:
             "learn": {k: v.as_dict() for k, v in self.learners.items()},
             "learn_bootstrapped": self.learn_bootstrapped,
             "learn_version": learn.MODEL_VERSION,
+            "preheat_enabled": self.preheat_enabled,
+            "preheat_cal": {k: v.as_dict() for k, v in self.preheat_cal.items()},
         }
 
     async def _call(self, domain: str, service: str, data: dict[str, Any], text: str) -> None:
@@ -376,6 +383,10 @@ class Controller:
         self.learn_bootstrapped = bool(d.get("learn_bootstrapped")) and d.get("learn_version") == learn.MODEL_VERSION
         for k, v in (d.get("rhythm") or {}).items():
             self.rhythm[k] = RhythmState.from_dict(v)
+        self.preheat_enabled = bool(d.get("preheat_enabled"))
+        for k, v in (d.get("preheat_cal") or {}).items():
+            if k in self.preheat_cal:
+                self.preheat_cal[k] = preheat.Calibration.from_dict(v)
 
     def _import_legacy(self) -> None:
         """Beim ersten Start Werte einer vorhandenen Helfer-Lösung übernehmen."""
@@ -426,6 +437,7 @@ class Controller:
             await self._maybe_eval_boiler()
             await self._check_reminders()
             self._learn_step()
+            await self._preheat_step(now)
         self._signal()
 
     # ------------------------------------------------------------------ Heizbedarf
@@ -1111,6 +1123,109 @@ class Controller:
         await self._learn_bootstrap()
 
     # ------------------------------------------------------------------ Handthermostate
+    # ------------------------------------------------------------------ Vorheizen
+    def _scheduler_plans(self) -> list[tuple[str, str, dict[str, Any]]]:
+        return [
+            (st.entity_id, st.state, dict(st.attributes))
+            for st in self.hass.states.async_all("switch")
+            if "next_trigger" in st.attributes and "entities" in st.attributes
+        ]
+
+    def _preheat_blocked(self, room: RoomConfig, at: datetime) -> str | None:
+        """Grund, warum für diesen Raum nicht vorgeheizt wird (None = erlaubt)."""
+        if self.mode == MODE_URLAUB_WEG:
+            return "Urlaub weg"
+        if self.away:
+            return "alle weg"
+        r = self.rhythm.get(room.room_id)
+        if r and r.enabled and (r.active or (r.von and r.bis and r.von <= at < r.bis)):
+            return "Rhythmus-Abwesenheit"
+        return None
+
+    async def async_set_preheat(self, enabled: bool) -> None:
+        async with self._lock:
+            self.preheat_enabled = enabled
+            self._note("Vorausschauendes Aufheizen an" if enabled else "Vorausschauendes Aufheizen aus (nur Vorschläge)")
+            self._save()
+        await self.async_tick()
+
+    async def _preheat_step(self, now: datetime) -> None:
+        """Vorheizzeiten berechnen, echte Aufheizvorgänge mitstoppen und ggf. früher heizen."""
+        if not self.learners:
+            return
+        tout = self._num_state(self.conf.get(CONF_OUTDOOR))
+        plans = self._scheduler_plans()
+        max_lead = self.params["vorheizen_max"]
+        puffer = self.params["vorheizen_puffer"]
+        changed = False
+        for room in self.rooms:
+            lr = self.learners.get(room.room_id)
+            if lr is None or not room.climate:
+                continue
+            cal = self.preheat_cal.setdefault(room.room_id, preheat.Calibration())
+            tin = self._room_current(room)
+            target = self._room_target(room)
+            prev = self._prev_targets.get(room.room_id)
+            self._prev_targets[room.room_id] = target
+            blocked = self._window_blocked(room)
+
+            def _predict(a: float, b: float, lr=lr) -> float | None:
+                if not lr.reliable or tout is None:
+                    return None
+                # gleiche Schwelle wie beim Messen: Ziel gilt REACHED_K darunter als erreicht
+                return lr.minutes_to_target(a, b - preheat.REACHED_K + 0.05, tout)
+
+            rec = cal.observe(now, tin, target, prev, blocked, _predict)
+            if rec is not None:
+                changed = True
+                self._note(
+                    f"{room.name}: aufgeheizt in {rec['gemessen_min']} min "
+                    f"(Modell {rec['modell_min']} min) → Korrektur ×{rec['faktor']:.2f}".replace(".", ",")
+                )
+
+            info: dict[str, Any] = {
+                "korrektur": round(cal.factor, 2),
+                "messungen": cal.history[-3:],
+            }
+            step = preheat.next_plan_step(plans, room.climate, now)
+            if step is not None and tin is not None and target is not None and tout is not None:
+                goal = logic.capped(step.temp, room.max_temp)
+                why_not = self._preheat_blocked(room, step.at)
+                if not lr.reliable:
+                    why_not = "Modell lernt noch"
+                if goal - target >= preheat.MIN_STEP_K:
+                    info.update(ziel=goal, plan=step.at, plan_entity=step.source)
+                    if why_not:
+                        info["kein_vorheizen"] = why_not
+                    else:
+                        minutes_until = (step.at - now).total_seconds() / 60
+                        res = preheat.lead_time(lr, tin, target, goal, tout, minutes_until, max_lead, cal.factor)
+                        lead = min(int(minutes_until), res.lead_min + (int(puffer) if res.lead_min > 0 else 0))
+                        info.update(
+                            vorlauf_min=lead,
+                            modell_min=None if res.model_min is None else round(res.model_min),
+                            erreichbar=res.reachable,
+                            erwartet=round(res.expected, 1),
+                        )
+                        if lead > 0:
+                            start = step.at - timedelta(minutes=lead)
+                            info["start"] = start
+                            key = f"{room.room_id}@{step.at.isoformat()}"
+                            if now >= start and key not in self._preheat_done and not blocked and tin < goal - 0.1:
+                                self._preheat_done[key] = step.at
+                                hinweis = "" if res.reachable else ", reicht nicht ganz"
+                                why = f"Vorheizen für {step.at:%H:%M}, ≈ {lead} min{hinweis}"
+                                if self.preheat_enabled:
+                                    await self._set_room(room, goal, why)
+                                else:
+                                    self._note(f"(Vorschlag) {room.name} → {goal:.1f} °C ({why})".replace(".", ",", 1))
+            self.snapshot.preheat[room.room_id] = info
+        for key, at in list(self._preheat_done.items()):
+            if at < now - timedelta(hours=1):
+                del self._preheat_done[key]
+        if changed:
+            self._save()
+
     def manual_level(self, room: RoomConfig) -> str:
         level = self.manual_levels.get(room.room_id)
         return level if level in room.levels else room.levels[0]

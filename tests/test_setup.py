@@ -93,6 +93,8 @@ async def test_flow_setup_rooms_and_tick(hass: HomeAssistant, hass_ws_client) ->
     assert any(e.startswith("datetime.heizung_vincent_abwesend") for e in ents)
     for kind in ("auskuhlrate", "aufheizrate", "zeit_bis_zieltemperatur"):
         assert f"sensor.heizung_vincent_{kind}" in ents, sorted(ents)
+    assert "switch.heizungsregelung_vorausschauend_aufheizen" in ents, sorted(ents)
+    assert "sensor.heizung_vincent_vorheizen_ab" in ents, sorted(ents)
 
     # Datenabfrage der Dashboard-Karte
     client = await hass_ws_client(hass)
@@ -105,6 +107,8 @@ async def test_flow_setup_rooms_and_tick(hass: HomeAssistant, hass_ws_client) ->
     assert res["entities"]["vincent_gerade_abwesend"].startswith("binary_sensor.")
     assert res["entities"]["param_abwesend_temp"].startswith("number.")
     assert res["entities"]["betriebsart"] == "select.heizungsregelung_betriebsart"
+    assert res["entities"]["vorheizen_aktiv"].startswith("switch.")
+    assert res["entities"]["vincent_vorheizen"].startswith("sensor.")
 
     # Takt laufen lassen
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=6))

@@ -1,4 +1,4 @@
-"""Schalter: Eingriffe aktiv, Rhythmus-Abwesenheit je Raum."""
+"""Schalter: Eingriffe aktiv, vorausschauendes Aufheizen, Rhythmus-Abwesenheit je Raum."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ async def async_setup_entry(
 ) -> None:
     c = entry.runtime_data
     entities: list[SwitchEntity] = [EingriffeSwitch(c)]
+    if c.learners:
+        entities.append(PreheatSwitch(c))
     entities += [RhythmSwitch(c, room) for room in c.rooms if room.rhythm]
     async_add_entities(entities)
 
@@ -38,6 +40,25 @@ class EingriffeSwitch(HeizungEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.controller.async_set_eingriffe(False)
+
+
+class PreheatSwitch(HeizungEntity, SwitchEntity):
+    """Aus = nur Vorschläge im Protokoll; an = Räume rechtzeitig vor dem Planzeitpunkt hochstellen."""
+
+    _attr_icon = "mdi:clock-fast"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "vorheizen_aktiv", "Vorausschauend aufheizen")
+
+    @property
+    def is_on(self) -> bool:
+        return self.controller.preheat_enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.controller.async_set_preheat(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.controller.async_set_preheat(False)
 
 
 class RhythmSwitch(HeizungEntity, SwitchEntity):

@@ -60,6 +60,8 @@ PARAMS: dict[str, tuple[str, float, float, float, float, str | None]] = {
     "abwesend_verzoegerung": ("Abwesend nach", 0.0, 120.0, 1.0, 10.0, "min"),
     "sollwert_min": ("Kessel-Sollwert minimal", 5.0, 20.0, 0.5, 12.0, "°C"),
     "sollwert_max": ("Kessel-Sollwert maximal", 18.0, 30.0, 0.5, 26.0, "°C"),
+    "vorheizen_max": ("Vorheizen: höchstens", 15.0, 600.0, 15.0, 180.0, "min"),
+    "vorheizen_puffer": ("Vorheizen: Puffer", 0.0, 60.0, 5.0, 10.0, "min"),
 }
 
 # Kessel-Sollwert: wann wird geschrieben (wie in der bisherigen Automation)

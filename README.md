@@ -30,8 +30,15 @@ Eigene Integration, die einen modulierenden Gaskessel nach dem tatsächlichen W�
 - Ventil-Kennlinie: Thermostatventile geben schon bei kleiner Öffnung viel Leistung ab. Das Modell rechnet parallel mit einer linearen, einer leicht und einer stark gekrümmten Kennlinie und nimmt je Raum die passendste (Attribut `ventil_kennlinie`).
 - Sensoren je Raum: *Auskühlrate* (K/h), *Aufheizrate* (K/h, bei voll offenem Ventil) und *Zeit bis Zieltemperatur* (min). Sie bleiben leer, bis Auskühl- und Aufheizrate genau genug vorhergesagt werden (Unsicherheit ≤ 0,10 bzw. 0,20 K/h). Das Attribut `lernstand` zeigt den Fortschritt, `lernt_noch` den Grund, die Aufheizrate zusätzlich Zeitkonstante, Wärmeverlust, Modellfehler und Unsicherheiten.
 - Bekannte Grenze: Bei starken, unerkannten Störungen (Personen, Türen, Sonne) werden die Raten eher etwas zu klein geschätzt, weil das Thermostat auf dieselben Störungen reagiert.
-- In Stufe 1 schaltet das Modell nichts – es zeigt nur, was es gelernt hat.
+- Das Modell selbst schaltet nichts; genutzt wird es vom vorausschauenden Aufheizen.
 - Voraussetzung: Außentemperatur in den Grundeinstellungen; Vorlauffühler, Ventilsensoren und Luftfeuchte je Raum verbessern das Ergebnis.
+
+**Vorausschauendes Aufheizen**
+- Die Integration liest aus den Scheduler-Plänen, wann ein Raum als Nächstes eine höhere Temperatur bekommt (z. B. 21 °C um 6:30), und rechnet mit dem Lernmodell aus, wie lange das Aufheizen dauert. Dabei kühlt der Raum bis zum Start mit der gelernten Rate weiter ab.
+- Zur berechneten Zeit wird der Raum früher auf die neue Temperatur gestellt, höchstens *Vorheizen: höchstens* Minuten vorher (Standard 180) plus *Vorheizen: Puffer* (Standard 10). Nicht bei Urlaub weg, wenn alle weg sind, während einer Rhythmus-Abwesenheit oder bei offenem Fenster.
+- Jedes echte Aufheizen (Sollwert steigt um mindestens 0,5 K) wird mitgestoppt und mit der Vorhersage verglichen. Daraus lernt jeder Raum einen Korrekturfaktor (Attribut `korrektur`, letzte Messungen in `letzte_messungen`).
+- Schalter *Vorausschauend aufheizen*: aus = nur Vorschläge im Protokoll, an = die Räume werden wirklich früher hochgestellt (zusammen mit *Eingriffe aktiv*).
+- Sensor je Raum *Vorheizen ab* (Zeitpunkt) mit Zieltemperatur, Planzeit, Vorlauf, erwarteter Temperatur und ob das Ziel in der erlaubten Zeit erreichbar ist. Die Karte zeigt „VORHEIZEN AB …“ im Raum.
 
 **Handthermostate**
 - Thermostat-Typ je Raum: *Smartes Thermostat* (wird geregelt) oder *Handthermostat*. Für Handthermostate legt die Integration die Auswahl *Thermostat-Stufe* an (Standard: 0, ❄, 2, 3, 4, 5, je Raum anpassbar) und merkt sich die Einstellung; der Raum zählt nicht zum Heizbedarf. Heizkörper (Typ, Größe) lassen sich je Raum hinterlegen. In der Karte erscheinen die Stufen zum Antippen.
@@ -57,6 +64,7 @@ Voraussetzung: Home Assistant 2025.2 oder neuer. Für die Betriebsarten wird die
 | Entität | Zweck |
 |---|---|
 | `switch.…_eingriffe_aktiv` | Aus = Beobachtungsmodus |
+| `switch.…_vorausschauend_aufheizen` | Aus = nur Vorschläge, an = Räume rechtzeitig hochstellen |
 | `select.…_betriebsart` | Alltag / Urlaub zuhause / Urlaub weg |
 | `sensor.…_heizbedarf` | größte Unterdeckung, Attribut je Raum |
 | `sensor.…_kessel_sollwert_berechnet` | Ergebnis der Regelung mit Grund |
@@ -64,6 +72,7 @@ Voraussetzung: Home Assistant 2025.2 oder neuer. Für die Betriebsarten wird die
 | `binary_sensor.…_kessel_heizt`, `…_alle_weg` | Zustände |
 | `number.…` | alle Parameter (Schub, Schwellen, Temperaturen, Verzögerungen) |
 | je Raum `sensor.heizung_<raum>_unterdeckung` | Ziel − Ist |
+| je Raum `sensor.heizung_<raum>_vorheizen_ab` | Startzeit fürs Vorheizen |
 | je Rhythmus-Raum `switch`, `datetime` von/bis, `binary_sensor` *Gerade abwesend* | wiederkehrende Abwesenheit |
 
 ## Dashboard: Hausschnitt-Karte

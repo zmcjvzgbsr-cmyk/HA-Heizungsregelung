@@ -22,6 +22,7 @@ async def async_setup_entry(
     for room in c.rooms:
         if room.room_id in c.learners:
             entities += [LearnSensor(c, room, kind) for kind in LEARN_KINDS]
+            entities.append(PreheatSensor(c, room))
     async_add_entities(entities)
 
 
@@ -179,3 +180,38 @@ class LearnSensor(HeizungEntity, SensorEntity):
         if self._kind != "aufheizrate":
             return {"lernstand": info.get("lernstand"), "ziel_erreichbar": info.get("ziel_erreichbar")}
         return {k: v for k, v in info.items() if k not in ("cool", "heat", "eta")}
+
+
+class PreheatSensor(HeizungEntity, SensorEntity):
+    """Wann der Raum vor dem nächsten Planwechsel aufgeheizt werden sollte."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:clock-fast"
+
+    def __init__(self, c, room) -> None:
+        super().__init__(c, "vorheizen", "Vorheizen ab", room)
+
+    @property
+    def _info(self) -> dict[str, Any]:
+        return self.controller.snapshot.preheat.get(self.room.room_id, {})
+
+    @property
+    def native_value(self):
+        return self._info.get("start")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        i = self._info
+        plan = i.get("plan")
+        return {
+            "ziel_temperatur": i.get("ziel"),
+            "plan_zeitpunkt": plan.isoformat() if plan else None,
+            "plan": i.get("plan_entity"),
+            "vorlauf_min": i.get("vorlauf_min"),
+            "modell_min": i.get("modell_min"),
+            "erreichbar": i.get("erreichbar"),
+            "erwartet_c": i.get("erwartet"),
+            "kein_vorheizen": i.get("kein_vorheizen"),
+            "korrektur": i.get("korrektur"),
+            "letzte_messungen": i.get("messungen"),
+        }
