@@ -220,6 +220,7 @@ class Snapshot:
     room_currents: dict[str, float | None] = field(default_factory=dict)
     learn: dict[str, dict[str, Any]] = field(default_factory=dict)
     preheat: dict[str, dict[str, Any]] = field(default_factory=dict)
+    setback: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class Controller:
@@ -260,6 +261,8 @@ class Controller:
         self._learn_count = 0
         self.preheat_enabled = False
         self.preheat_cal: dict[str, preheat.Calibration] = {k: preheat.Calibration() for k in self.learners}
+        self.setback_enabled = False
+        self.setback_cal: dict[str, preheat.CoolCalibration] = {k: preheat.CoolCalibration() for k in self.learners}
         self._preheat_done: dict[str, datetime] = {}
         self._prev_targets: dict[str, float | None] = {}
         self.log: deque[str] = deque(maxlen=25)
@@ -308,6 +311,8 @@ class Controller:
             "learn_version": learn.MODEL_VERSION,
             "preheat_enabled": self.preheat_enabled,
             "preheat_cal": {k: v.as_dict() for k, v in self.preheat_cal.items()},
+            "setback_enabled": self.setback_enabled,
+            "setback_cal": {k: v.as_dict() for k, v in self.setback_cal.items()},
         }
 
     async def _call(self, domain: str, service: str, data: dict[str, Any], text: str) -> None:
@@ -387,6 +392,10 @@ class Controller:
         for k, v in (d.get("preheat_cal") or {}).items():
             if k in self.preheat_cal:
                 self.preheat_cal[k] = preheat.Calibration.from_dict(v)
+        self.setback_enabled = bool(d.get("setback_enabled"))
+        for k, v in (d.get("setback_cal") or {}).items():
+            if k in self.setback_cal:
+                self.setback_cal[k] = preheat.CoolCalibration.from_dict(v)
 
     def _import_legacy(self) -> None:
         """Beim ersten Start Werte einer vorhandenen Helfer-Lösung übernehmen."""
@@ -1149,6 +1158,13 @@ class Controller:
             self._save()
         await self.async_tick()
 
+    async def async_set_setback(self, enabled: bool) -> None:
+        async with self._lock:
+            self.setback_enabled = enabled
+            self._note("Vorausschauendes Absenken an" if enabled else "Vorausschauendes Absenken aus (nur Vorschläge)")
+            self._save()
+        await self.async_tick()
+
     async def _preheat_step(self, now: datetime) -> None:
         """Vorheizzeiten berechnen, echte Aufheizvorgänge mitstoppen und ggf. früher heizen."""
         if not self.learners:
@@ -1157,6 +1173,8 @@ class Controller:
         plans = self._scheduler_plans()
         max_lead = self.params["vorheizen_max"]
         puffer = self.params["vorheizen_puffer"]
+        max_early = self.params["absenken_max"]
+        tol = self.params["absenken_toleranz"]
         changed = False
         for room in self.rooms:
             lr = self.learners.get(room.room_id)
@@ -1183,9 +1201,28 @@ class Controller:
                     f"(Modell {rec['modell_min']} min) → Korrektur ×{rec['faktor']:.2f}".replace(".", ",")
                 )
 
+            scal = self.setback_cal.setdefault(room.room_id, preheat.CoolCalibration())
+
+            def _drop(a: float, lr=lr) -> float | None:
+                if not lr.reliable or tout is None:
+                    return None
+                return preheat.predicted_drop(lr, a, tout)
+
+            rec = scal.observe(now, tin, target, prev, blocked, _drop)
+            if rec is not None:
+                changed = True
+                self._note(
+                    f"{room.name}: in 1 h um {rec['gemessen_k']:.1f} K abgekühlt "
+                    f"(Modell {rec['modell_k']:.1f} K) → Korrektur ×{rec['faktor']:.2f}".replace(".", ",")
+                )
+
             info: dict[str, Any] = {
                 "korrektur": round(cal.factor, 2),
                 "messungen": cal.history[-3:],
+            }
+            sinfo: dict[str, Any] = {
+                "korrektur": round(scal.factor, 2),
+                "messungen": scal.history[-3:],
             }
             step = preheat.next_plan_step(plans, room.climate, now)
             if step is not None and tin is not None and target is not None and tout is not None:
@@ -1219,7 +1256,34 @@ class Controller:
                                     await self._set_room(room, goal, why)
                                 else:
                                     self._note(f"(Vorschlag) {room.name} → {goal:.1f} °C ({why})".replace(".", ",", 1))
+                elif target - goal >= preheat.MIN_STEP_K:
+                    sinfo.update(ziel=goal, plan=step.at, plan_entity=step.source)
+                    if not why_not and step.slot_minutes is not None and step.slot_minutes < preheat.SETBACK_MIN_SLOT:
+                        why_not = "Absenkung zu kurz"
+                    if not why_not and tin < target - preheat.UNDER_TARGET_K:
+                        why_not = "Raum noch unter dem Ziel"
+                    if why_not:
+                        sinfo["kein_absenken"] = why_not
+                    else:
+                        minutes_until = (step.at - now).total_seconds() / 60
+                        res = preheat.setback_early(lr, tin, target, tout, minutes_until, max_early, tol, scal.factor)
+                        sinfo.update(frueher_min=res.early_min, erwartet=round(res.end_temp, 1))
+                        if res.early_min > 0:
+                            start = step.at - timedelta(minutes=res.early_min)
+                            sinfo["start"] = start
+                            key = f"{room.room_id}@{step.at.isoformat()}:ab"
+                            if now >= start and key not in self._preheat_done and not blocked:
+                                self._preheat_done[key] = step.at
+                                why = (
+                                    f"früher absenken, Plan {step.at:%H:%M}, ≈ {res.early_min} min, "
+                                    f"dann noch ≈ {res.end_temp:.1f} °C"
+                                )
+                                if self.setback_enabled:
+                                    await self._set_room(room, goal, why)
+                                else:
+                                    self._note(f"(Vorschlag) {room.name} → {goal:.1f} °C ({why})".replace(".", ","))
             self.snapshot.preheat[room.room_id] = info
+            self.snapshot.setback[room.room_id] = sinfo
         for key, at in list(self._preheat_done.items()):
             if at < now - timedelta(hours=1):
                 del self._preheat_done[key]

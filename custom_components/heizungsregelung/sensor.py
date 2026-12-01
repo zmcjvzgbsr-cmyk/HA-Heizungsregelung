@@ -22,7 +22,7 @@ async def async_setup_entry(
     for room in c.rooms:
         if room.room_id in c.learners:
             entities += [LearnSensor(c, room, kind) for kind in LEARN_KINDS]
-            entities.append(PreheatSensor(c, room))
+            entities += [PreheatSensor(c, room), SetbackSensor(c, room)]
     async_add_entities(entities)
 
 
@@ -212,6 +212,39 @@ class PreheatSensor(HeizungEntity, SensorEntity):
             "erreichbar": i.get("erreichbar"),
             "erwartet_c": i.get("erwartet"),
             "kein_vorheizen": i.get("kein_vorheizen"),
+            "korrektur": i.get("korrektur"),
+            "letzte_messungen": i.get("messungen"),
+        }
+
+
+class SetbackSensor(HeizungEntity, SensorEntity):
+    """Ab wann der Raum vor dem Ende des Komfort-Zeitraums abgesenkt werden kann."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:thermometer-chevron-down"
+
+    def __init__(self, c, room) -> None:
+        super().__init__(c, "absenken", "Absenken ab", room)
+
+    @property
+    def _info(self) -> dict[str, Any]:
+        return self.controller.snapshot.setback.get(self.room.room_id, {})
+
+    @property
+    def native_value(self):
+        return self._info.get("start")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        i = self._info
+        plan = i.get("plan")
+        return {
+            "ziel_temperatur": i.get("ziel"),
+            "plan_zeitpunkt": plan.isoformat() if plan else None,
+            "plan": i.get("plan_entity"),
+            "frueher_min": i.get("frueher_min"),
+            "erwartet_am_planende_c": i.get("erwartet"),
+            "kein_absenken": i.get("kein_absenken"),
             "korrektur": i.get("korrektur"),
             "letzte_messungen": i.get("messungen"),
         }

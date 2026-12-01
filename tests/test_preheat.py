@@ -110,3 +110,51 @@ def test_calibration_aborts_on_window_and_plan_change():
     cal.observe(NOW + timedelta(minutes=10), 18.5, 21.0, 18.0, False, pred)
     cal.observe(NOW + timedelta(minutes=15), 18.6, 19.0, 21.0, False, pred)  # Plan geändert
     assert cal.event is None and cal.history == []
+
+
+# ---------------------------------------------------------------------- Absenken
+from custom_components.heizungsregelung.preheat import (  # noqa: E402
+    CoolCalibration,
+    predicted_drop,
+    setback_early,
+)
+
+
+def test_slot_minutes_from_plan():
+    at = NOW + timedelta(hours=1)
+    p = plan(at, temps=(18, 21, 18), nxt=2)
+    p[2]["timeslots"] = ["00:00 - 06:30", "06:30 - 20:30:00", "20:30:00 - 00:00:00"]
+    step = plan_step_from_scheduler(*p, "climate.wz")
+    assert step.temp == 18 and step.slot_minutes == 210
+    p[2]["timeslots"][2] = "06:30 - 07:00"
+    assert plan_step_from_scheduler(*p, "climate.wz").slot_minutes == 30
+
+
+def test_setback_early_tolerance_and_cap():
+    lr = model(a=0.015)  # 21 °C bei 0 °C außen: ≈ 0,32 K/h Auskühlung
+    res = setback_early(lr, 21.0, 21.0, 0.0, 300, 120, 0.5)
+    assert 80 <= res.early_min <= 100 and res.end_temp >= 20.5
+    capped = setback_early(lr, 21.0, 21.0, 0.0, 300, 60, 0.5)
+    assert capped.early_min == 60
+    # Plan endet gleich: nicht früher als die verbleibende Zeit
+    assert setback_early(lr, 21.0, 21.0, 0.0, 20, 120, 0.5).early_min == 20
+    # Kühlt der Raum laut Korrektur doppelt so schnell, halbiert sich der Vorlauf
+    fast = setback_early(lr, 21.0, 21.0, 0.0, 300, 240, 0.5, factor=2.0)
+    assert fast.early_min == pytest.approx(res.early_min / 2, abs=6)
+
+
+def test_cool_calibration():
+    lr = model(a=0.015)
+    cal = CoolCalibration()
+    drop = lambda t: predicted_drop(lr, t, 0.0)  # noqa: E731
+    cal.observe(NOW, 21.0, 21.0, None, False, drop)
+    cal.observe(NOW + timedelta(minutes=1), 21.0, 18.0, 21.0, False, drop)  # Absenkung beginnt
+    assert cal.event is not None
+    rec = None
+    for m in range(2, 70):
+        rec = cal.observe(NOW + timedelta(minutes=m), 21.0 - 0.6 * (m - 1) / 60, 18.0, 18.0, False, drop) or rec
+        if rec:
+            break
+    assert rec["gemessen_k"] == pytest.approx(0.6, abs=0.02)
+    assert cal.factor > 1.0  # kühlt schneller als das Modell (≈ 0,32 K)
+    assert CoolCalibration.from_dict(cal.as_dict()).factor == cal.factor

@@ -36,7 +36,6 @@ class HeizungEntity(Entity):
                 name=f"Heizung {room.name}",
                 manufacturer="Heizungsregelung",
                 model="Raum",
-                via_device=(DOMAIN, entry_id),
             )
         self._attr_name = name
 

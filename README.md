@@ -40,6 +40,12 @@ Eigene Integration, die einen modulierenden Gaskessel nach dem tatsächlichen W�
 - Schalter *Vorausschauend aufheizen*: aus = nur Vorschläge im Protokoll, an = die Räume werden wirklich früher hochgestellt (zusammen mit *Eingriffe aktiv*).
 - Sensor je Raum *Vorheizen ab* (Zeitpunkt) mit Zieltemperatur, Planzeit, Vorlauf, erwarteter Temperatur und ob das Ziel in der erlaubten Zeit erreichbar ist. Die Karte zeigt „VORHEIZEN AB …“ im Raum.
 
+**Vorausschauendes Absenken**
+- Endet laut Zeitplan ein Komfort-Zeitraum (z. B. 21 °C bis 20:30, danach 18 °C), stellt die Integration den Raum schon vorher auf die Absenktemperatur. Das Ventil schließt, der Raum zehrt von der gespeicherten Wärme und liegt am Planende höchstens um *Absenken: Toleranz* (Standard 0,5 K) unter der Komforttemperatur. Höchstens *Absenken: höchstens früher* Minuten (Standard 120).
+- Nicht, wenn der Raum noch mehr als 0,3 K unter dem Ziel liegt, bei offenem Fenster, bei Abwesenheit und wenn die Absenkung laut Plan kürzer als 90 Minuten dauert.
+- Jedes echte Absenken wird gemessen (Abkühlung in der ersten Stunde) und daraus je Raum ein Korrekturfaktor gelernt.
+- Schalter *Vorausschauend absenken* (aus = nur Vorschläge im Protokoll) und Sensor je Raum *Absenken ab*. Die Karte zeigt „ABSENKEN AB …“.
+
 **Handthermostate**
 - Thermostat-Typ je Raum: *Smartes Thermostat* (wird geregelt) oder *Handthermostat*. Für Handthermostate legt die Integration die Auswahl *Thermostat-Stufe* an (Standard: 0, ❄, 2, 3, 4, 5, je Raum anpassbar) und merkt sich die Einstellung; der Raum zählt nicht zum Heizbedarf. Heizkörper (Typ, Größe) lassen sich je Raum hinterlegen. In der Karte erscheinen die Stufen zum Antippen.
 
@@ -65,6 +71,7 @@ Voraussetzung: Home Assistant 2025.2 oder neuer. Für die Betriebsarten wird die
 |---|---|
 | `switch.…_eingriffe_aktiv` | Aus = Beobachtungsmodus |
 | `switch.…_vorausschauend_aufheizen` | Aus = nur Vorschläge, an = Räume rechtzeitig hochstellen |
+| `switch.…_vorausschauend_absenken` | Aus = nur Vorschläge, an = Räume vor Planende absenken |
 | `select.…_betriebsart` | Alltag / Urlaub zuhause / Urlaub weg |
 | `sensor.…_heizbedarf` | größte Unterdeckung, Attribut je Raum |
 | `sensor.…_kessel_sollwert_berechnet` | Ergebnis der Regelung mit Grund |
@@ -73,6 +80,7 @@ Voraussetzung: Home Assistant 2025.2 oder neuer. Für die Betriebsarten wird die
 | `number.…` | alle Parameter (Schub, Schwellen, Temperaturen, Verzögerungen) |
 | je Raum `sensor.heizung_<raum>_unterdeckung` | Ziel − Ist |
 | je Raum `sensor.heizung_<raum>_vorheizen_ab` | Startzeit fürs Vorheizen |
+| je Raum `sensor.heizung_<raum>_absenken_ab` | Zeitpunkt fürs frühere Absenken |
 | je Rhythmus-Raum `switch`, `datetime` von/bis, `binary_sensor` *Gerade abwesend* | wiederkehrende Abwesenheit |
 
 ## Dashboard: Hausschnitt-Karte

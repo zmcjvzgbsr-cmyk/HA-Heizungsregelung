@@ -1,4 +1,4 @@
-"""Vorausschauendes Aufheizen (ohne Home-Assistant-Abhängigkeiten, testbar).
+"""Vorausschauendes Aufheizen und Absenken (ohne Home-Assistant-Abhängigkeiten, testbar).
 
 Idee: Ein Zeitplan hebt die Solltemperatur eines Raums zu einer festen Uhrzeit an (z. B. 21 °C
 um 6:30). Ohne Vorlauf beginnt der Raum erst dann warm zu werden. Mit dem gelernten
@@ -11,6 +11,11 @@ früher auf die neue Temperatur stellen.
 - Korrektur: Das Modell schätzt die Heizleistung bei Störungen eher zu klein oder zu groß.
   Jedes echte Aufheizen (Sollwert steigt um mindestens 0,5 K) wird deshalb mitgestoppt und
   mit der Vorhersage verglichen. Das Verhältnis fließt gleitend in einen Korrekturfaktor ein.
+
+Absenken: Endet ein Komfort-Zeitraum (z. B. 21 °C bis 20:30), wird der Raum schon vorher auf
+die Absenktemperatur gestellt. Das Ventil schließt, der Raum zehrt von der gespeicherten Wärme
+und liegt am Planende höchstens um die Toleranz unter der Komforttemperatur. Auch hier wird
+jedes echte Absenken gemessen (Abkühlung in der ersten Stunde) und ein Korrekturfaktor gelernt.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ class PlanStep:
     at: datetime
     temp: float
     source: str
+    slot_minutes: float | None = None  # wie lange der neue Wert laut Plan gilt
 
 
 def _parse(value: Any) -> datetime | None:
@@ -75,7 +81,22 @@ def plan_step_from_scheduler(entity_id: str, state: str, attrs: dict[str, Any], 
         temp = float(temp)
     except (TypeError, ValueError):
         return None
-    return PlanStep(at, temp, entity_id)
+    slots = attrs.get("timeslots") or []
+    return PlanStep(at, temp, entity_id, _slot_minutes(slots[idx]) if idx < len(slots) else None)
+
+
+def _slot_minutes(slot: Any) -> float | None:
+    """Dauer eines Scheduler-Zeitslots wie "06:30 - 14:30" oder "20:30:00 - 00:00:00" in Minuten."""
+    if not isinstance(slot, str) or " - " not in slot:
+        return None
+    try:
+        a, b = (x.strip() for x in slot.split(" - ", 1))
+        ma = int(a.split(":")[0]) * 60 + int(a.split(":")[1])
+        mb = int(b.split(":")[0]) * 60 + int(b.split(":")[1])
+    except (ValueError, IndexError):
+        return None
+    d = mb - ma
+    return float(d if d > 0 else d + 24 * 60)
 
 
 def next_plan_step(plans: list[tuple[str, str, dict[str, Any]]], climate: str, now: datetime) -> PlanStep | None:
@@ -216,3 +237,124 @@ class Calibration:
             if pred is not None:
                 self.event = HeatEvent(now, tin, target, pred)
         return None
+
+
+# ---------------------------------------------------------------------- Absenken
+SETBACK_MIN_SLOT = 90  # kürzere Absenkungen lohnen das frühe Umstellen nicht
+UNDER_TARGET_K = 0.3  # liegt der Raum weiter unter dem Ziel, wird nicht früher abgesenkt
+COOL_EVENT_MIN = 60
+COOL_MIN_DROP = 0.1
+
+
+@dataclass
+class SetbackResult:
+    early_min: int  # so viele Minuten vor dem Planende absenken
+    end_temp: float  # erwartete Temperatur am Planende
+
+
+def setback_early(
+    model: Model,
+    tin: float,
+    comfort: float,
+    tout: float,
+    minutes_until: float,
+    max_early: float,
+    tolerance: float,
+    factor: float = 1.0,
+) -> SetbackResult:
+    """Frühester Zeitpunkt zum Absenken, mit dem der Raum am Planende noch komfortabel ist."""
+    start = max(comfort - UNDER_TARGET_K, min(tin, comfort + 0.5))
+    cap = int(max(0, min(minutes_until, max_early)))
+    factor = max(0.3, min(FACTOR_MAX, factor))
+    t, best, best_t = start, 0, start
+    for m in range(1, cap + 1):
+        t -= model.cool_rate(t, tout) * factor / 60.0
+        if t < comfort - tolerance:
+            break
+        if m % STEP_MIN == 0 or m == cap:
+            best, best_t = m, t
+    return SetbackResult(best, best_t)
+
+
+@dataclass
+class CoolEvent:
+    start: datetime
+    tin: float
+    target: float
+    predicted_drop: float
+
+
+@dataclass
+class CoolCalibration:
+    """Korrekturfaktor fürs Auskühlen: gemessene ÷ vorhergesagte Abkühlung in der ersten Stunde."""
+
+    factor: float = 1.0
+    history: list[dict[str, Any]] = field(default_factory=list)
+    event: CoolEvent | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"factor": self.factor, "history": self.history}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> CoolCalibration:
+        d = d or {}
+        try:
+            f = float(d.get("factor", 1.0))
+        except (TypeError, ValueError):
+            f = 1.0
+        return cls(max(0.3, min(FACTOR_MAX, f)), list(d.get("history") or [])[-HISTORY_LEN:])
+
+    def observe(
+        self,
+        now: datetime,
+        tin: float | None,
+        target: float | None,
+        prev_target: float | None,
+        blocked: bool,
+        predict_drop,
+    ) -> dict[str, Any] | None:
+        """Einen Minutenwert verarbeiten; gibt ein abgeschlossenes Ergebnis zurück."""
+        ev = self.event
+        if ev is not None:
+            elapsed = (now - ev.start).total_seconds() / 60
+            if blocked or target is None or abs(target - ev.target) > 0.05 or tin is None:
+                self.event = None
+                ev = None
+            elif elapsed >= COOL_EVENT_MIN:
+                self.event = None
+                drop = ev.tin - tin
+                if ev.predicted_drop < COOL_MIN_DROP:
+                    return None
+                ratio = max(0.0, drop) / ev.predicted_drop
+                self.factor = max(0.3, min(FACTOR_MAX, (1 - FACTOR_ALPHA) * self.factor + FACTOR_ALPHA * ratio))
+                rec = {
+                    "zeit": ev.start.isoformat(timespec="minutes"),
+                    "von": round(ev.tin, 1),
+                    "soll": round(ev.target, 1),
+                    "gemessen_k": round(drop, 2),
+                    "modell_k": round(ev.predicted_drop, 2),
+                    "faktor": round(self.factor, 2),
+                }
+                self.history = (self.history + [rec])[-HISTORY_LEN:]
+                return rec
+        if (
+            ev is None
+            and not blocked
+            and tin is not None
+            and target is not None
+            and prev_target is not None
+            and prev_target - target >= MIN_STEP_K
+            and tin > target + 0.3
+        ):
+            pred = predict_drop(tin)
+            if pred is not None:
+                self.event = CoolEvent(now, tin, target, pred)
+        return None
+
+
+def predicted_drop(model: Model, tin: float, tout: float, minutes: int = COOL_EVENT_MIN) -> float:
+    """Vorhergesagte Abkühlung ohne Heizen über die angegebene Zeit (K)."""
+    t = tin
+    for _ in range(minutes):
+        t -= model.cool_rate(t, tout) / 60.0
+    return tin - t

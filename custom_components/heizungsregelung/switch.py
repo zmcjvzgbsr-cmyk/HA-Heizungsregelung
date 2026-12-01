@@ -18,7 +18,7 @@ async def async_setup_entry(
     c = entry.runtime_data
     entities: list[SwitchEntity] = [EingriffeSwitch(c)]
     if c.learners:
-        entities.append(PreheatSwitch(c))
+        entities += [PreheatSwitch(c), SetbackSwitch(c)]
     entities += [RhythmSwitch(c, room) for room in c.rooms if room.rhythm]
     async_add_entities(entities)
 
@@ -59,6 +59,25 @@ class PreheatSwitch(HeizungEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.controller.async_set_preheat(False)
+
+
+class SetbackSwitch(HeizungEntity, SwitchEntity):
+    """Aus = nur Vorschläge im Protokoll; an = Räume vor dem Planende früher absenken."""
+
+    _attr_icon = "mdi:thermometer-chevron-down"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "absenken_aktiv", "Vorausschauend absenken")
+
+    @property
+    def is_on(self) -> bool:
+        return self.controller.setback_enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.controller.async_set_setback(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.controller.async_set_setback(False)
 
 
 class RhythmSwitch(HeizungEntity, SwitchEntity):
