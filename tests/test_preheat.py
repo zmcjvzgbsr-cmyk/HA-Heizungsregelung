@@ -177,3 +177,10 @@ def test_start_does_not_run_away():
             fired = m
             break
     assert fired is not None and fired <= 61
+
+
+def test_outlier_factors_are_reset_on_load():
+    assert CoolCalibration.from_dict({"factor": 2.85}).factor == 1.0
+    assert CoolCalibration.from_dict({"factor": 0.3}).factor == 1.0
+    assert CoolCalibration.from_dict({"factor": 1.4}).factor == 1.4
+    assert Calibration.from_dict({"factor": 0.85}).factor == 0.85

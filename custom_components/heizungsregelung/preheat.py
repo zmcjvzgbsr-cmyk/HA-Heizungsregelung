@@ -189,7 +189,9 @@ class Calibration:
             f = float(d.get("factor", 1.0))
         except (TypeError, ValueError):
             f = 1.0
-        return cls(max(FACTOR_MIN, min(FACTOR_MAX, f)), list(d.get("history") or [])[-HISTORY_LEN:])
+        if not RATIO_MIN <= f <= RATIO_MAX:
+            f = 1.0  # aus Version 0.7.0 übernommene Ausreißer verwerfen
+        return cls(f, list(d.get("history") or [])[-HISTORY_LEN:])
 
     def observe(
         self,
@@ -314,7 +316,9 @@ class CoolCalibration:
             f = float(d.get("factor", 1.0))
         except (TypeError, ValueError):
             f = 1.0
-        return cls(max(0.3, min(FACTOR_MAX, f)), list(d.get("history") or [])[-HISTORY_LEN:])
+        if not RATIO_MIN <= f <= RATIO_MAX:
+            f = 1.0  # aus Version 0.7.0 übernommene Ausreißer verwerfen
+        return cls(f, list(d.get("history") or [])[-HISTORY_LEN:])
 
     def observe(
         self,
