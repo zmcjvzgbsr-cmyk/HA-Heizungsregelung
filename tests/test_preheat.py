@@ -158,3 +158,22 @@ def test_cool_calibration():
     assert rec["gemessen_k"] == pytest.approx(0.6, abs=0.02)
     assert cal.factor > 1.0  # kühlt schneller als das Modell (≈ 0,32 K)
     assert CoolCalibration.from_dict(cal.as_dict()).factor == cal.factor
+
+
+def test_start_does_not_run_away():
+    """Regression 0.7.0: Der Vorlauf wächst, während der Raum abkühlt, und wird durch die
+    verbleibende Zeit begrenzt. Der Start muss trotzdem einmal fällig werden."""
+    from custom_components.heizungsregelung.preheat import schedule_start
+
+    at = NOW + timedelta(hours=3)
+    fired = None
+    for m in range(0, 180):
+        now = NOW + timedelta(minutes=m, seconds=28)
+        until = (at - now).total_seconds() / 60
+        needed = 150 + m * 0.5  # Raum kühlt weiter ab, es braucht immer länger
+        lead = min(int(until), needed)  # wie im Controller: nie mehr als die verbleibende Zeit
+        start, due = schedule_start(now, at, lead)
+        if due:
+            fired = m
+            break
+    assert fired is not None and fired <= 61

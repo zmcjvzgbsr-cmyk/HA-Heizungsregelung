@@ -33,6 +33,7 @@ FACTOR_ALPHA = 0.3
 EVENT_MIN_MINUTES = 15
 EVENT_MAX = timedelta(hours=12)
 HISTORY_LEN = 8
+RATIO_MIN, RATIO_MAX = 0.5, 2.0  # ein einzelner Vorgang verschiebt den Faktor höchstens so weit
 
 
 class Model(Protocol):
@@ -210,7 +211,7 @@ class Calibration:
                 actual = (now - ev.start).total_seconds() / 60
                 if actual < EVENT_MIN_MINUTES or ev.predicted < EVENT_MIN_MINUTES:
                     return None
-                ratio = actual / ev.predicted
+                ratio = max(RATIO_MIN, min(RATIO_MAX, actual / ev.predicted))  # Ausreißer begrenzen
                 self.factor = max(
                     FACTOR_MIN, min(FACTOR_MAX, (1 - FACTOR_ALPHA) * self.factor + FACTOR_ALPHA * ratio)
                 )
@@ -237,6 +238,17 @@ class Calibration:
             if pred is not None:
                 self.event = HeatEvent(now, tin, target, pred)
         return None
+
+
+def schedule_start(now: datetime, at: datetime, lead_min: float) -> tuple[datetime, bool]:
+    """Startzeitpunkt vor dem Planzeitpunkt und ob er jetzt fällig ist.
+
+    Der Vorlauf wird auf ganze Minuten gerundet und kann nie länger sein als die verbleibende
+    Zeit. Liegt der Start deshalb weniger als eine Minute in der Zukunft, ist er trotzdem fällig –
+    sonst läuft er der Uhr Minute für Minute hinterher und wird nie erreicht.
+    """
+    start = at - timedelta(minutes=lead_min)
+    return start, now >= start - timedelta(minutes=1)
 
 
 # ---------------------------------------------------------------------- Absenken
@@ -325,7 +337,7 @@ class CoolCalibration:
                 drop = ev.tin - tin
                 if ev.predicted_drop < COOL_MIN_DROP:
                     return None
-                ratio = max(0.0, drop) / ev.predicted_drop
+                ratio = max(RATIO_MIN, min(RATIO_MAX, drop / ev.predicted_drop))  # Ausreißer begrenzen
                 self.factor = max(0.3, min(FACTOR_MAX, (1 - FACTOR_ALPHA) * self.factor + FACTOR_ALPHA * ratio))
                 rec = {
                     "zeit": ev.start.isoformat(timespec="minutes"),

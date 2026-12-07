@@ -265,6 +265,7 @@ class Controller:
         self.setback_cal: dict[str, preheat.CoolCalibration] = {k: preheat.CoolCalibration() for k in self.learners}
         self._preheat_done: dict[str, datetime] = {}
         self._prev_targets: dict[str, float | None] = {}
+        self._disturbed: dict[str, bool] = {}
         self.log: deque[str] = deque(maxlen=25)
 
         self._last_boiler_eval: datetime | None = None
@@ -1001,6 +1002,7 @@ class Controller:
             )
             watch = self._learn_hum.setdefault(room.room_id, learn.HumidityWatch())
             sample.disturbed = watch.step(sample.hum)
+            self._disturbed[room.room_id] = sample.disturbed
             self._learn_lag[room.room_id] = learn.lag_step(self._learn_lag.get(room.room_id), sample)
             sample.heat = self._learn_lag[room.room_id]
             if buf and buf[-1].tin is not None and sample.tin is not None:
@@ -1193,7 +1195,9 @@ class Controller:
                 # gleiche Schwelle wie beim Messen: Ziel gilt REACHED_K darunter als erreicht
                 return lr.minutes_to_target(a, b - preheat.REACHED_K + 0.05, tout)
 
-            rec = cal.observe(now, tin, target, prev, blocked, _predict)
+            # Messungen nicht werten, solange ein Fenster offen ist oder geduscht/gekocht wird
+            cal_blocked = blocked or self._disturbed.get(room.room_id, False)
+            rec = cal.observe(now, tin, target, prev, cal_blocked, _predict)
             if rec is not None:
                 changed = True
                 self._note(
@@ -1208,7 +1212,7 @@ class Controller:
                     return None
                 return preheat.predicted_drop(lr, a, tout)
 
-            rec = scal.observe(now, tin, target, prev, blocked, _drop)
+            rec = scal.observe(now, tin, target, prev, cal_blocked, _drop)
             if rec is not None:
                 changed = True
                 self._note(
@@ -1245,10 +1249,10 @@ class Controller:
                             erwartet=round(res.expected, 1),
                         )
                         if lead > 0:
-                            start = step.at - timedelta(minutes=lead)
+                            start, due = preheat.schedule_start(now, step.at, lead)
                             info["start"] = start
                             key = f"{room.room_id}@{step.at.isoformat()}"
-                            if now >= start and key not in self._preheat_done and not blocked and tin < goal - 0.1:
+                            if due and key not in self._preheat_done and not blocked and tin < goal - 0.1:
                                 self._preheat_done[key] = step.at
                                 hinweis = "" if res.reachable else ", reicht nicht ganz"
                                 why = f"Vorheizen für {step.at:%H:%M}, ≈ {lead} min{hinweis}"
@@ -1269,10 +1273,10 @@ class Controller:
                         res = preheat.setback_early(lr, tin, target, tout, minutes_until, max_early, tol, scal.factor)
                         sinfo.update(frueher_min=res.early_min, erwartet=round(res.end_temp, 1))
                         if res.early_min > 0:
-                            start = step.at - timedelta(minutes=res.early_min)
+                            start, due = preheat.schedule_start(now, step.at, res.early_min)
                             sinfo["start"] = start
                             key = f"{room.room_id}@{step.at.isoformat()}:ab"
-                            if now >= start and key not in self._preheat_done and not blocked:
+                            if due and key not in self._preheat_done and not blocked:
                                 self._preheat_done[key] = step.at
                                 why = (
                                     f"früher absenken, Plan {step.at:%H:%M}, ≈ {res.early_min} min, "
