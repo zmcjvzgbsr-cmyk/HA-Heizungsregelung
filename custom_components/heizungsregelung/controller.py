@@ -63,11 +63,15 @@ from .const import (
     CONF_ROOM_RHYTHM_TEMP,
     CONF_ROOM_RHYTHM_WEEKDAY,
     CONF_ROOM_SENSOR,
+    CONF_ROOM_DOORS,
+    CONF_ROOM_INNER_DOORS,
     CONF_ROOM_WINDOW,
+    CONF_ROOM_WINDOWS,
     CONF_ROOMS,
     DOMAIN,
     GUARD_DELAY_SECONDS,
     HEIMKEHR_SETTLE_SECONDS,
+    INNER_DOOR_HOLD_MIN,
     LEARN_HISTORY_DAYS,
     LEGACY_AWAY,
     LEGACY_HEIZT,
@@ -104,6 +108,16 @@ def _float(value: Any) -> float | None:
         return None
 
 
+def _entity_list(*values: Any) -> list[str]:
+    """Einzelwert oder Liste zu einer Liste ohne Leereinträge und Doppelte."""
+    out: list[str] = []
+    for v in values:
+        for x in v if isinstance(v, (list, tuple)) else [v]:
+            if x and isinstance(x, str) and x not in out:
+                out.append(x)
+    return out
+
+
 @dataclass
 class RoomConfig:
     """Konfiguration eines Raums (aus den Optionen)."""
@@ -112,7 +126,6 @@ class RoomConfig:
     name: str
     climate: str | None
     temperature_sensor: str | None
-    window_sensor: str | None
     in_demand: bool
     heimkehr: bool
     max_temp: float | None
@@ -135,6 +148,19 @@ class RoomConfig:
     valve_sensors: list[str] = field(default_factory=list)
     levels: list[str] = field(default_factory=list)
     radiators: str | None = None
+    window_sensors: list[str] = field(default_factory=list)  # Fenster
+    door_sensors: list[str] = field(default_factory=list)  # Türen nach draußen, zählen wie Fenster
+    inner_door_sensors: list[str] = field(default_factory=list)  # Innentüren: nur Lernmodell und Anzeige
+
+    @property
+    def openings(self) -> list[str]:
+        """Fenster und Außentüren: offen heißt lüften."""
+        return self.window_sensors + [x for x in self.door_sensors if x not in self.window_sensors]
+
+    @property
+    def contacts(self) -> list[str]:
+        """Alle Kontakte des Raums."""
+        return self.openings + [x for x in self.inner_door_sensors if x not in self.openings]
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> RoomConfig:
@@ -146,7 +172,6 @@ class RoomConfig:
             name=g[CONF_ROOM_NAME],
             climate=None if manual else g[CONF_ROOM_CLIMATE],
             temperature_sensor=g.get(CONF_ROOM_SENSOR) or None,
-            window_sensor=g.get(CONF_ROOM_WINDOW) or None,
             in_demand=bool(g[CONF_ROOM_IN_DEMAND]),
             heimkehr=bool(g[CONF_ROOM_HEIMKEHR]),
             max_temp=_float(g.get(CONF_ROOM_MAX_TEMP)) or None,
@@ -169,6 +194,9 @@ class RoomConfig:
             valve_sensors=[v for v in (g.get(CONF_ROOM_VALVE) or []) if v],
             levels=levels or ["0"],
             radiators=g.get(CONF_ROOM_RADIATORS) or None,
+            window_sensors=_entity_list(g.get(CONF_ROOM_WINDOWS), g.get(CONF_ROOM_WINDOW)),
+            door_sensors=_entity_list(g.get(CONF_ROOM_DOORS)),
+            inner_door_sensors=_entity_list(g.get(CONF_ROOM_INNER_DOORS)),
         )
         if manual:
             # Handthermostat: nichts zu regeln, zählt nicht für den Kessel
@@ -246,6 +274,7 @@ class Controller:
         self.kessel_geaendert: datetime | None = None
         self.rhythm: dict[str, RhythmState] = {r.room_id: RhythmState() for r in self.rooms if r.rhythm}
         self.window_closed_at: dict[str, datetime] = {}
+        self.inner_door_closed_at: dict[str, datetime] = {}
         self.last_reminder: dict[str, datetime] = {}
         self.away_applied: dict[str, float] = {}
         self.manual_levels: dict[str, str] = {}
@@ -347,7 +376,7 @@ class Controller:
             self._unsubs.append(
                 async_track_state_change_event(self.hass, self.persons, self._person_changed)
             )
-        windows = [r.window_sensor for r in self.rooms if r.window_sensor]
+        windows = sorted({x for r in self.rooms for x in r.contacts})
         if windows:
             self._unsubs.append(
                 async_track_state_change_event(self.hass, windows, self._window_changed)
@@ -475,10 +504,7 @@ class Controller:
             snap.room_currents[room.room_id] = current
             if not room.in_demand:
                 continue
-            window_open = False
-            if room.window_sensor:
-                w = self.hass.states.get(room.window_sensor)
-                window_open = w is not None and w.state == STATE_ON
+            window_open = bool(self.open_now(room.openings))
             closed = self.window_closed_at.get(room.room_id)
             inputs.append(
                 logic.RoomInput(
@@ -886,13 +912,30 @@ class Controller:
         new, old = event.data.get("new_state"), event.data.get("old_state")
         if new is None or old is None:
             return
-        room = next((r for r in self.rooms if r.window_sensor == new.entity_id), None)
-        if room is None:
+        if not (new.state == STATE_ON or old.state == STATE_ON):
             return
-        if old.state == STATE_ON and new.state != STATE_ON:
-            self.window_closed_at[room.room_id] = dt_util.utcnow()
-        if new.state == STATE_ON or old.state == STATE_ON:
-            self._force_boiler = True
+        closed = old.state == STATE_ON and new.state != STATE_ON
+        for room in self.rooms:
+            if new.entity_id in room.openings:
+                if closed:
+                    self.window_closed_at[room.room_id] = dt_util.utcnow()
+                self._force_boiler = True
+            elif new.entity_id in room.inner_door_sensors and closed:
+                self.inner_door_closed_at[room.room_id] = dt_util.utcnow()
+        self._signal()
+
+    def open_now(self, entity_ids: list[str]) -> list[Any]:
+        """Zustände der gerade offenen Kontakte."""
+        out = []
+        for x in entity_ids:
+            st = self.hass.states.get(x)
+            if st is not None and st.state == STATE_ON:
+                out.append(st)
+        return out
+
+    def room_open(self, room: RoomConfig) -> bool:
+        """Ein Fenster oder eine Außentür des Raums ist offen."""
+        return bool(self.open_now(room.openings))
 
     async def _check_reminders(self) -> None:
         services = list(self.conf.get(CONF_NOTIFY) or [])
@@ -900,11 +943,13 @@ class Controller:
             return
         now = dt_util.utcnow()
         for room in self.rooms:
-            if not room.remind or not room.window_sensor:
+            if not room.remind or not room.openings:
                 continue
-            w = self.hass.states.get(room.window_sensor)
-            if w is None or w.state != STATE_ON:
+            open_states = self.open_now(room.openings)
+            if not open_states:
                 continue
+            w = min(open_states, key=lambda st: st.last_changed)  # am längsten offen
+            is_door = w.entity_id in room.door_sensors and w.entity_id not in room.window_sensors
             open_min = (now - w.last_changed).total_seconds() / 60
             if open_min < room.remind_minutes:
                 continue
@@ -919,7 +964,13 @@ class Controller:
                 continue
             self.last_reminder[room.room_id] = now
             temp = self._room_current(room)
+            what = "Tür" if is_door else "Fenster"
             parts = [f"Seit {open_min:.0f} min offen."]
+            if len(room.openings) > 1:
+                label = w.attributes.get("friendly_name") or w.entity_id
+                parts[0] = f"{label} seit {open_min:.0f} min offen."
+                if len(open_states) > 1:
+                    parts.append(f"Insgesamt {len(open_states)} offen.")
             if humidity is not None:
                 parts.append(f"Luftfeuchte {humidity:.0f} %")
             if temp is not None:
@@ -931,7 +982,7 @@ class Controller:
                     domain or "notify",
                     name or svc,
                     {
-                        "title": f"🪟 {room.name}: Fenster schließen",
+                        "title": f"{'🚪' if is_door else '🪟'} {room.name}: {what} schließen",
                         "message": message,
                         "data": {"group": "heizung", "tag": f"fenster_{room.room_id}"},
                     },
@@ -963,13 +1014,21 @@ class Controller:
         return 1.0 if c.attributes.get("hvac_action") == "heating" else 0.0
 
     def _window_blocked(self, room: RoomConfig) -> bool:
-        if not room.window_sensor:
+        if not room.openings:
             return False
-        w = self.hass.states.get(room.window_sensor)
-        if w is not None and w.state == STATE_ON:
+        if self.room_open(room):
             return True
         closed = self.window_closed_at.get(room.room_id)
         return closed is not None and (dt_util.utcnow() - closed).total_seconds() < self.params["lueften_nachlauf"] * 60
+
+    def _inner_door_disturbed(self, room: RoomConfig) -> bool:
+        """Innentür offen oder gerade erst geschlossen: Luft mischt sich mit dem Nachbarraum."""
+        if not room.inner_door_sensors:
+            return False
+        if self.open_now(room.inner_door_sensors):
+            return True
+        closed = self.inner_door_closed_at.get(room.room_id)
+        return closed is not None and (dt_util.utcnow() - closed).total_seconds() < INNER_DOOR_HOLD_MIN * 60
 
     def _learn_step(self) -> None:
         """Einmal pro Minute messen, alle 10 Minuten ein 30-Minuten-Fenster lernen."""
@@ -1001,7 +1060,7 @@ class Controller:
                 hum=self._num_state(room.humidity_sensor),
             )
             watch = self._learn_hum.setdefault(room.room_id, learn.HumidityWatch())
-            sample.disturbed = watch.step(sample.hum)
+            sample.disturbed = watch.step(sample.hum) | self._inner_door_disturbed(room)
             self._disturbed[room.room_id] = sample.disturbed
             self._learn_lag[room.room_id] = learn.lag_step(self._learn_lag.get(room.room_id), sample)
             sample.heat = self._learn_lag[room.room_id]
@@ -1086,8 +1145,9 @@ class Controller:
             if room.room_id not in self.learners:
                 continue
             ids.update(
-                x for x in (room.temperature_sensor, room.climate, room.window_sensor, room.humidity_sensor) if x
+                x for x in (room.temperature_sensor, room.climate, room.humidity_sensor) if x
             )
+            ids.update(room.contacts)
             ids.update(room.valve_sensors)
         try:
             states = await instance.async_add_executor_job(
@@ -1363,11 +1423,13 @@ def build_samples(
     out_g = series.get(outdoor, none_grid) if outdoor else none_grid
     vl_g = series.get(flow) if flow else None
     b_g = series.get(boiler, none_grid)
-    w_g = series.get(room.window_sensor) if room.window_sensor else None
+    w_gs = [series[x] for x in room.openings if x in series]
+    d_gs = [series[x] for x in room.inner_door_sensors if x in series]
     h_g = series.get(room.humidity_sensor) if room.humidity_sensor else None
     v_gs = [series.get(v, none_grid) for v in room.valve_sensors]
     samples: list[learn.Sample] = []
     last_open = -10**9
+    last_door = -10**9
     for m in range(minutes):
         tin = num(tin_g, m) if tin_g is not None else None
         if tin is None:
@@ -1380,8 +1442,10 @@ def build_samples(
             u = None if st in _BAD else (1.0 if at.get("hvac_action") == "heating" else 0.0)
         b_state, b_attr = b_g[m]
         boiler_on = b_attr.get("hvac_action") == "heating"
-        if w_g is not None and w_g[m][0] == STATE_ON:
+        if any(g[m][0] == STATE_ON for g in w_gs):
             last_open = m
+        if any(g[m][0] == STATE_ON for g in d_gs):
+            last_door = m
         samples.append(
             learn.Sample(
                 tin=tin,
@@ -1391,6 +1455,7 @@ def build_samples(
                 boiler_on=boiler_on,
                 window_open=(m - last_open) <= nachlauf_min,
                 hum=num(h_g, m) if h_g is not None else None,
+                disturbed=(m - last_door) <= INNER_DOOR_HOLD_MIN,
             )
         )
     return samples

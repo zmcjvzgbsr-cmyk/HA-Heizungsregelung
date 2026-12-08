@@ -22,7 +22,11 @@ CONF_ROOM_ID = "room_id"
 CONF_ROOM_NAME = "name"
 CONF_ROOM_CLIMATE = "climate"
 CONF_ROOM_SENSOR = "temperature_sensor"
-CONF_ROOM_WINDOW = "window_sensor"
+CONF_ROOM_WINDOW = "window_sensor"  # bis 0.7: ein einzelner Fenstersensor (wird weiter gelesen)
+CONF_ROOM_WINDOWS = "window_sensors"  # Fenster (mehrere)
+CONF_ROOM_DOORS = "door_sensors"  # Türen nach draußen (wie Fenster)
+CONF_ROOM_INNER_DOORS = "inner_door_sensors"  # Innentüren (nur Lernmodell und Anzeige)
+INNER_DOOR_HOLD_MIN = 15  # so lange nach dem Schließen einer Innentür gilt der Raum noch als gestört
 CONF_ROOM_IN_DEMAND = "in_demand"
 CONF_ROOM_MAX_TEMP = "max_temperature"
 # Ausnahme bei Abwesenheit (z. B. Kinderzimmer nachmittags)

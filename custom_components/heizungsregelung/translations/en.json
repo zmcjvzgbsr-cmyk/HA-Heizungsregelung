@@ -77,7 +77,6 @@
               "radiators": "Radiators",
               "valve_sensors": "Valve position",
               "temperature_sensor": "Room temperature sensor",
-              "window_sensor": "Window sensor",
               "in_demand": "Counts towards demand",
               "heimkehr_boost": "Apply homecoming temperature",
               "max_temperature": "Maximum temperature"
@@ -89,10 +88,23 @@
               "radiators": "Optional, e.g. 2× type 22 60×60.",
               "valve_sensors": "Optional, one or more sensors in %. Improves the room model.",
               "temperature_sensor": "Optional. Otherwise the thermostat's current temperature.",
-              "window_sensor": "Optional. Open window: room does not count towards demand.",
               "in_demand": "Off: room never calls for the boiler (e.g. hallway).",
               "heimkehr_boost": "On homecoming raise at least to the homecoming temperature.",
               "max_temperature": "Optional. Higher setpoints are capped to this value."
+            }
+          },
+          "oeffnungen": {
+            "name": "Windows and doors",
+            "description": "Open windows and outside doors: the room does not count towards demand and the reminder applies. Inner doors only affect the learning model. Each room gets a sensor “Window or door open” that can be used in Better Thermostat.",
+            "data": {
+              "window_sensors": "Windows",
+              "door_sensors": "Outside doors",
+              "inner_door_sensors": "Inner doors"
+            },
+            "data_description": {
+              "window_sensors": "Optional, one or more window contacts.",
+              "door_sensors": "Optional, e.g. terrace or front door. Treated like a window.",
+              "inner_door_sensors": "Optional, e.g. door to the hallway. Open: no shut-off, but the room model does not learn meanwhile."
             }
           },
           "ausnahme": {
@@ -126,7 +138,7 @@
             "description": "E.g. every other weekend at the other parent's. Switch and dates appear as entities."
           },
           "erinnerung": {
-            "name": "Window reminder",
+            "name": "Window and door reminder",
             "data": {
               "window_reminder": "Reminder enabled",
               "humidity_sensor": "Humidity sensor",
@@ -152,7 +164,6 @@
               "radiators": "Radiators",
               "valve_sensors": "Valve position",
               "temperature_sensor": "Room temperature sensor",
-              "window_sensor": "Window sensor",
               "in_demand": "Counts towards demand",
               "heimkehr_boost": "Apply homecoming temperature",
               "max_temperature": "Maximum temperature"
@@ -164,10 +175,23 @@
               "radiators": "Optional, e.g. 2× type 22 60×60.",
               "valve_sensors": "Optional, one or more sensors in %. Improves the room model.",
               "temperature_sensor": "Optional. Otherwise the thermostat's current temperature.",
-              "window_sensor": "Optional. Open window: room does not count towards demand.",
               "in_demand": "Off: room never calls for the boiler (e.g. hallway).",
               "heimkehr_boost": "On homecoming raise at least to the homecoming temperature.",
               "max_temperature": "Optional. Higher setpoints are capped to this value."
+            }
+          },
+          "oeffnungen": {
+            "name": "Windows and doors",
+            "description": "Open windows and outside doors: the room does not count towards demand and the reminder applies. Inner doors only affect the learning model. Each room gets a sensor “Window or door open” that can be used in Better Thermostat.",
+            "data": {
+              "window_sensors": "Windows",
+              "door_sensors": "Outside doors",
+              "inner_door_sensors": "Inner doors"
+            },
+            "data_description": {
+              "window_sensors": "Optional, one or more window contacts.",
+              "door_sensors": "Optional, e.g. terrace or front door. Treated like a window.",
+              "inner_door_sensors": "Optional, e.g. door to the hallway. Open: no shut-off, but the room model does not learn meanwhile."
             }
           },
           "ausnahme": {
@@ -201,7 +225,7 @@
             "description": "E.g. every other weekend at the other parent's. Switch and dates appear as entities."
           },
           "erinnerung": {
-            "name": "Window reminder",
+            "name": "Window and door reminder",
             "data": {
               "window_reminder": "Reminder enabled",
               "humidity_sensor": "Humidity sensor",
@@ -230,7 +254,8 @@
     "error": {
       "exception_times": "The away exception needs a start and an end time.",
       "climate_required": "Please select the thermostat entity for a smart thermostat.",
-      "levels_required": "Please enter at least one level."
+      "levels_required": "Please enter at least one level.",
+      "opening_twice": "A contact is listed twice (windows, doors and inner doors must differ)."
     }
   }
 }

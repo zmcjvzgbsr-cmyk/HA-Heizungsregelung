@@ -77,7 +77,6 @@
               "radiators": "Heizkörper",
               "valve_sensors": "Ventilstellung",
               "temperature_sensor": "Raumtemperatur-Sensor",
-              "window_sensor": "Fenstersensor",
               "in_demand": "Zählt zum Heizbedarf",
               "heimkehr_boost": "Heimkehrtemperatur anwenden",
               "max_temperature": "Höchsttemperatur"
@@ -89,10 +88,23 @@
               "radiators": "Optional, z. B. 2× Typ 22 60×60.",
               "valve_sensors": "Optional, ein oder mehrere Sensoren in %. Verbessert das Raummodell; sonst zählt nur „heizt / heizt nicht“.",
               "temperature_sensor": "Optional. Sonst die Ist-Temperatur des Thermostats.",
-              "window_sensor": "Optional. Offenes Fenster: Raum zählt nicht zum Heizbedarf.",
               "in_demand": "Aus: Raum fordert den Kessel nie an (z. B. Flur).",
               "heimkehr_boost": "Beim Heimkommen mindestens auf die Heimkehrtemperatur stellen.",
               "max_temperature": "Optional. Höhere Sollwerte werden auf diesen Wert begrenzt."
+            }
+          },
+          "oeffnungen": {
+            "name": "Fenster und Türen",
+            "description": "Offene Fenster und Außentüren: Der Raum zählt nicht zum Heizbedarf, die Erinnerung greift. Innentüren stören nur das Lernmodell. Für Better Thermostat gibt es pro Raum den Sensor „Fenster oder Tür offen“.",
+            "data": {
+              "window_sensors": "Fenster",
+              "door_sensors": "Türen nach draußen",
+              "inner_door_sensors": "Innentüren"
+            },
+            "data_description": {
+              "window_sensors": "Optional, ein oder mehrere Fensterkontakte.",
+              "door_sensors": "Optional, z. B. Terrassen- oder Haustür. Zählen wie ein Fenster.",
+              "inner_door_sensors": "Optional, z. B. Tür zum Flur. Offen: keine Abschaltung, das Raummodell lernt in der Zeit aber nicht."
             }
           },
           "ausnahme": {
@@ -126,7 +138,7 @@
             "description": "Z. B. jedes 2. Wochenende beim anderen Elternteil. Schalter und Termine erscheinen als Entitäten."
           },
           "erinnerung": {
-            "name": "Fenster-Erinnerung",
+            "name": "Fenster- und Tür-Erinnerung",
             "data": {
               "window_reminder": "Erinnerung aktiv",
               "humidity_sensor": "Feuchtesensor",
@@ -152,7 +164,6 @@
               "radiators": "Heizkörper",
               "valve_sensors": "Ventilstellung",
               "temperature_sensor": "Raumtemperatur-Sensor",
-              "window_sensor": "Fenstersensor",
               "in_demand": "Zählt zum Heizbedarf",
               "heimkehr_boost": "Heimkehrtemperatur anwenden",
               "max_temperature": "Höchsttemperatur"
@@ -164,10 +175,23 @@
               "radiators": "Optional, z. B. 2× Typ 22 60×60.",
               "valve_sensors": "Optional, ein oder mehrere Sensoren in %. Verbessert das Raummodell; sonst zählt nur „heizt / heizt nicht“.",
               "temperature_sensor": "Optional. Sonst die Ist-Temperatur des Thermostats.",
-              "window_sensor": "Optional. Offenes Fenster: Raum zählt nicht zum Heizbedarf.",
               "in_demand": "Aus: Raum fordert den Kessel nie an (z. B. Flur).",
               "heimkehr_boost": "Beim Heimkommen mindestens auf die Heimkehrtemperatur stellen.",
               "max_temperature": "Optional. Höhere Sollwerte werden auf diesen Wert begrenzt."
+            }
+          },
+          "oeffnungen": {
+            "name": "Fenster und Türen",
+            "description": "Offene Fenster und Außentüren: Der Raum zählt nicht zum Heizbedarf, die Erinnerung greift. Innentüren stören nur das Lernmodell. Für Better Thermostat gibt es pro Raum den Sensor „Fenster oder Tür offen“.",
+            "data": {
+              "window_sensors": "Fenster",
+              "door_sensors": "Türen nach draußen",
+              "inner_door_sensors": "Innentüren"
+            },
+            "data_description": {
+              "window_sensors": "Optional, ein oder mehrere Fensterkontakte.",
+              "door_sensors": "Optional, z. B. Terrassen- oder Haustür. Zählen wie ein Fenster.",
+              "inner_door_sensors": "Optional, z. B. Tür zum Flur. Offen: keine Abschaltung, das Raummodell lernt in der Zeit aber nicht."
             }
           },
           "ausnahme": {
@@ -201,7 +225,7 @@
             "description": "Z. B. jedes 2. Wochenende beim anderen Elternteil. Schalter und Termine erscheinen als Entitäten."
           },
           "erinnerung": {
-            "name": "Fenster-Erinnerung",
+            "name": "Fenster- und Tür-Erinnerung",
             "data": {
               "window_reminder": "Erinnerung aktiv",
               "humidity_sensor": "Feuchtesensor",
@@ -230,7 +254,8 @@
     "error": {
       "exception_times": "Für die Ausnahme bei Abwesenheit brauchst du Beginn und Ende.",
       "climate_required": "Für ein smartes Thermostat bitte die Thermostat-Entität auswählen.",
-      "levels_required": "Bitte mindestens eine Stufe angeben."
+      "levels_required": "Bitte mindestens eine Stufe angeben.",
+      "opening_twice": "Ein Kontakt ist doppelt eingetragen (Fenster, Tür und Innentür müssen verschieden sein)."
     }
   }
 }

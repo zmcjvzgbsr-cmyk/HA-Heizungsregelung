@@ -51,7 +51,12 @@ Eigene Integration, die einen modulierenden Gaskessel nach dem tatsächlichen W�
 
 **Je Raum außerdem**
 - Höchsttemperatur: höhere Sollwerte (aus Plänen oder von Hand) werden zurückgestellt.
-- Fenster-Erinnerung aufs Handy: nach X Minuten offen, optional erst wenn die Luftfeuchte unter dem Grenzwert liegt; höchstens alle 30 Minuten.
+- Fenster und Türen (Abschnitt *Fenster und Türen*), jeweils beliebig viele Kontakte:
+  - *Fenster* und *Türen nach draußen* (z. B. Terrassentür): Ist einer offen, zählt der Raum nicht zum Heizbedarf, Vorheizen und Absenken pausieren, das Raummodell lernt nicht, die Erinnerung greift.
+  - *Innentüren* (z. B. Tür zum Flur): keine Abschaltung. Solange eine offen ist und 15 Minuten danach lernt das Raummodell nicht, weil sich die Luft mit dem Nachbarraum mischt.
+  - Der Sensor *Fenster oder Tür offen* je Raum fasst Fenster und Außentüren zusammen. Er lässt sich in Better Thermostat als Fenstersensor eintragen, damit das Thermostat bei jedem dieser Kontakte zumacht.
+  - Bis 0.7 eingetragene Einzel-Fenstersensoren werden automatisch übernommen.
+- Fenster- und Tür-Erinnerung aufs Handy: nach X Minuten offen, optional erst wenn die Luftfeuchte unter dem Grenzwert liegt; höchstens alle 30 Minuten. Sind mehrere Kontakte hinterlegt, nennt die Nachricht den, der am längsten offen ist.
 
 **Beobachtungsmodus**
 Nach der Einrichtung ist der Schalter *Eingriffe aktiv* aus. Die Integration rechnet dann alles mit und schreibt nur ins Protokoll (Attribut `letzte_aktionen` des Sensors *Status*), was sie tun würde. So lässt sie sich gefahrlos neben einer bestehenden Lösung vergleichen.
@@ -81,6 +86,7 @@ Voraussetzung: Home Assistant 2025.2 oder neuer. Für die Betriebsarten wird die
 | je Raum `sensor.heizung_<raum>_unterdeckung` | Ziel − Ist |
 | je Raum `sensor.heizung_<raum>_vorheizen_ab` | Startzeit fürs Vorheizen |
 | je Raum `sensor.heizung_<raum>_absenken_ab` | Zeitpunkt fürs frühere Absenken |
+| je Raum mit Fenster/Außentür `binary_sensor.heizung_<raum>_fenster_oder_tur_offen` | irgendein Fenster oder eine Außentür offen, Attribut `offen` |
 | je Rhythmus-Raum `switch`, `datetime` von/bis, `binary_sensor` *Gerade abwesend* | wiederkehrende Abwesenheit |
 
 ## Dashboard: Hausschnitt-Karte

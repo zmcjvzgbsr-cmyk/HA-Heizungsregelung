@@ -52,7 +52,10 @@ from .const import (
     CONF_ROOM_RHYTHM_TEMP,
     CONF_ROOM_RHYTHM_WEEKDAY,
     CONF_ROOM_SENSOR,
+    CONF_ROOM_DOORS,
+    CONF_ROOM_INNER_DOORS,
     CONF_ROOM_WINDOW,
+    CONF_ROOM_WINDOWS,
     CONF_ROOMS,
     DOMAIN,
     ROOM_DEFAULTS,
@@ -62,8 +65,9 @@ from .const import (
 SECTIONS = {
     "grund": [
         CONF_ROOM_NAME, CONF_ROOM_TYPE, CONF_ROOM_CLIMATE, CONF_ROOM_LEVELS, CONF_ROOM_RADIATORS,
-        CONF_ROOM_VALVE, CONF_ROOM_SENSOR, CONF_ROOM_WINDOW, CONF_ROOM_IN_DEMAND, CONF_ROOM_HEIMKEHR, CONF_ROOM_MAX_TEMP,
+        CONF_ROOM_VALVE, CONF_ROOM_SENSOR, CONF_ROOM_IN_DEMAND, CONF_ROOM_HEIMKEHR, CONF_ROOM_MAX_TEMP,
     ],
+    "oeffnungen": [CONF_ROOM_WINDOWS, CONF_ROOM_DOORS, CONF_ROOM_INNER_DOORS],
     "ausnahme": [
         CONF_ROOM_EXC_ENABLED, CONF_ROOM_EXC_START, CONF_ROOM_EXC_END,
         CONF_ROOM_EXC_END_FRI, CONF_ROOM_EXC_TEMP,
@@ -136,7 +140,28 @@ def _base_schema(hass: HomeAssistant, d: dict[str, Any]) -> vol.Schema:
     )
 
 
+def _binary_list(*values: Any) -> list[str]:
+    """Einzelwert oder Liste zu einer Liste ohne Leereinträge und Doppelte."""
+    out: list[str] = []
+    for v in values:
+        for x in v if isinstance(v, (list, tuple)) else [v]:
+            if x and x not in out:
+                out.append(x)
+    return out
+
+
+def _upgrade_room(d: dict[str, Any]) -> dict[str, Any]:
+    """Alter Einzel-Fenstersensor (bis 0.7) wird zur Fensterliste."""
+    d = dict(d)
+    old = d.pop(CONF_ROOM_WINDOW, None)
+    if old or d.get(CONF_ROOM_WINDOWS):
+        d[CONF_ROOM_WINDOWS] = _binary_list(d.get(CONF_ROOM_WINDOWS), old)
+    return d
+
+
 def _room_schema(d: dict[str, Any]) -> vol.Schema:
+    d = _upgrade_room(d)
+    has_openings = any(d.get(k) for k in (CONF_ROOM_WINDOWS, CONF_ROOM_DOORS, CONF_ROOM_INNER_DOORS))
     weekdays = [selector.SelectOptionDict(value=str(i), label=wd) for i, wd in enumerate(WEEKDAY_LABELS)]
     grund = vol.Schema(
         {
@@ -159,10 +184,17 @@ def _room_schema(d: dict[str, Any]) -> vol.Schema:
             _opt(CONF_ROOM_SENSOR, d): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
             ),
-            _opt(CONF_ROOM_WINDOW, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor")),
             _req(CONF_ROOM_IN_DEMAND, d): selector.BooleanSelector(),
             _req(CONF_ROOM_HEIMKEHR, d): selector.BooleanSelector(),
             _opt(CONF_ROOM_MAX_TEMP, d): _temp(),
+        }
+    )
+    contacts = selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor", multiple=True))
+    oeffnungen = vol.Schema(
+        {
+            _opt(CONF_ROOM_WINDOWS, d): contacts,
+            _opt(CONF_ROOM_DOORS, d): contacts,
+            _opt(CONF_ROOM_INNER_DOORS, d): contacts,
         }
     )
     ausnahme = vol.Schema(
@@ -199,6 +231,7 @@ def _room_schema(d: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
             vol.Required("grund"): section(grund, {"collapsed": False}),
+            vol.Required("oeffnungen"): section(oeffnungen, {"collapsed": not has_openings}),
             vol.Required("ausnahme"): section(ausnahme, {"collapsed": not d.get(CONF_ROOM_EXC_ENABLED)}),
             vol.Required("rhythmus"): section(rhythmus, {"collapsed": not d.get(CONF_ROOM_RHYTHM)}),
             vol.Required("erinnerung"): section(erinnerung, {"collapsed": not d.get(CONF_ROOM_REMIND)}),
@@ -210,6 +243,9 @@ def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
     flat: dict[str, Any] = {}
     for name in SECTIONS:
         flat.update(user_input.get(name) or {})
+    for key in (CONF_ROOM_WINDOWS, CONF_ROOM_DOORS, CONF_ROOM_INNER_DOORS):
+        if key in flat:
+            flat[key] = _binary_list(flat[key])
     return flat
 
 
@@ -225,6 +261,14 @@ def _validate_room(flat: dict[str, Any]) -> dict[str, str]:
         return errors
     if flat.get(CONF_ROOM_EXC_ENABLED) and not (flat.get(CONF_ROOM_EXC_START) and flat.get(CONF_ROOM_EXC_END)):
         errors["base"] = "exception_times"
+        return errors
+    seen: set[str] = set()
+    for key in (CONF_ROOM_WINDOWS, CONF_ROOM_DOORS, CONF_ROOM_INNER_DOORS):
+        for x in flat.get(key) or []:
+            if x in seen:
+                errors["base"] = "opening_twice"
+                return errors
+            seen.add(x)
     return errors
 
 

@@ -1,5 +1,5 @@
 /* heizung-haus-card – Hausschnitt-Dashboard der Integration „Heizungsregelung“ */
-const HHC_VERSION = '0.7.1';
+const HHC_VERSION = '0.8.0';
 
 const HHC_ICON = {
   flame: '<path d="M12 3c1 3 4 5 4 9a4 4 0 0 1-8 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 0-8z"/>',
@@ -8,6 +8,7 @@ const HHC_ICON = {
   check: '<path d="M4 12l5 5L20 6"/>',
   snow: '<path d="M12 2v20"/><path d="M3.5 7l17 10"/><path d="M20.5 7l-17 10"/><path d="M9 3.5l3 2 3-2"/><path d="M9 20.5l3-2 3 2"/>',
   window: '<rect x="4" y="3" width="16" height="18"/><path d="M12 3v18"/><path d="M4 12h16"/>',
+  door: '<path d="M6 21V3h12v18"/><path d="M3 21h18"/><path d="M14 12h.01"/>',
 };
 
 function hhcSvg(name, size, sw) {
@@ -111,7 +112,10 @@ class HeizungHausCard extends HTMLElement {
     const m = this._meta;
     if (m) {
       Object.values(m.entities || {}).forEach((id) => ids.push(id));
-      (m.rooms || []).forEach((r) => ['climate', 'temperature_sensor', 'window_sensor', 'humidity_sensor'].forEach((k) => r[k] && ids.push(r[k])));
+      (m.rooms || []).forEach((r) => {
+        ['climate', 'temperature_sensor', 'humidity_sensor'].forEach((k) => r[k] && ids.push(r[k]));
+        ['window_sensors', 'door_sensors', 'inner_door_sensors'].forEach((k) => (r[k] || []).forEach((id) => ids.push(id)));
+      });
       (m.persons || []).forEach((p) => ids.push(p));
       if (m.boiler) ids.push(m.boiler);
       if (m.outdoor_sensor) ids.push(m.outdoor_sensor);
@@ -196,7 +200,13 @@ class HeizungHausCard extends HTMLElement {
         out.cls = 'away';
         out.notes.push({ c: 'mag', t: 'WEG BIS ' + hhcTime(this._st(this._e(r.room_id + '_abwesend_bis'))) });
       }
-      if (r.window_sensor && this._st(r.window_sensor) === 'on') out.notes.push({ c: 'warn', t: 'FENSTER OFFEN', icon: 'window' });
+      const nOpen = (list) => (list || []).filter((id) => this._st(id) === 'on').length;
+      const win = nOpen(r.window_sensors);
+      const door = nOpen((r.door_sensors || []).filter((id) => !(r.window_sensors || []).includes(id)));
+      const inner = nOpen(r.inner_door_sensors);
+      if (win) out.notes.push({ c: 'warn', t: win > 1 ? win + ' FENSTER OFFEN' : 'FENSTER OFFEN', icon: 'window' });
+      if (door) out.notes.push({ c: 'warn', t: door > 1 ? door + ' TÜREN OFFEN' : 'TÜR OFFEN', icon: 'door' });
+      if (inner) out.notes.push({ c: '', t: inner > 1 ? inner + ' INNENTÜREN OFFEN' : 'INNENTÜR OFFEN', icon: 'door' });
       if (r.humidity_sensor) {
         const hum = this._n(r.humidity_sensor);
         if (hum != null) out.notes.push({ c: '', t: 'FEUCHTE ' + hhcFmt(hum, 0) + ' %' });
