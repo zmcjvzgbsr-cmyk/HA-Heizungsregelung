@@ -293,6 +293,8 @@ class Controller:
         self.setback_enabled = False
         self.setback_cal: dict[str, preheat.CoolCalibration] = {k: preheat.CoolCalibration() for k in self.learners}
         self._preheat_done: dict[str, datetime] = {}
+        self._preheat_active: dict[str, preheat.ActivePreheat] = {}  # laufendes Vorheizen je Raum
+        self._preheat_paused: dict[str, tuple[datetime, datetime]] = {}  # Schlüssel → (weiter ab, Planzeit)
         self._prev_targets: dict[str, float | None] = {}
         self._disturbed: dict[str, bool] = {}
         self.log: deque[str] = deque(maxlen=25)
@@ -343,6 +345,7 @@ class Controller:
             "preheat_cal": {k: v.as_dict() for k, v in self.preheat_cal.items()},
             "setback_enabled": self.setback_enabled,
             "setback_cal": {k: v.as_dict() for k, v in self.setback_cal.items()},
+            "preheat_paused": {k: [a.isoformat(), b.isoformat()] for k, (a, b) in self._preheat_paused.items()},
         }
 
     async def _call(self, domain: str, service: str, data: dict[str, Any], text: str) -> None:
@@ -426,6 +429,13 @@ class Controller:
         for k, v in (d.get("setback_cal") or {}).items():
             if k in self.setback_cal:
                 self.setback_cal[k] = preheat.CoolCalibration.from_dict(v)
+        for k, v in (d.get("preheat_paused") or {}).items():
+            try:
+                a, b = dt_util.parse_datetime(v[0]), dt_util.parse_datetime(v[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if a is not None and b is not None:
+                self._preheat_paused[k] = (a, b)
 
     def _import_legacy(self) -> None:
         """Beim ersten Start Werte einer vorhandenen Helfer-Lösung übernehmen."""
@@ -1284,6 +1294,35 @@ class Controller:
                 "korrektur": round(cal.factor, 2),
                 "messungen": cal.history[-3:],
             }
+
+            # Laufendes Vorheizen nachsteuern: Ist der Raum deutlich zu früh warm, Pause bis zum neuen Start
+            act = self._preheat_active.get(room.room_id)
+            if act is not None:
+                if now >= act.at or target is None or abs(target - act.goal) > 0.05 or blocked or tin is None:
+                    self._preheat_active.pop(room.room_id, None)
+                elif tout is not None:
+                    pr = preheat.check_pause(lr, act, now, tin, tout, max_lead, puffer)
+                    info["nachsteuern_faktor"] = None if pr is None else round(pr.factor, 2)
+                    if pr is not None:
+                        self._preheat_active.pop(room.room_id, None)
+                        key = f"{room.room_id}@{act.at.isoformat()}"
+                        self._preheat_paused[key] = (pr.resume_at, act.at)
+                        elapsed = (now - act.start).total_seconds() / 60
+                        predicted = lr.minutes_to_target(act.tin_start, tin, tout)
+                        if not cal_blocked and predicted:
+                            rec = cal.add(act.start, act.tin_start, tin, elapsed, predicted, "beim Vorheizen")
+                            self._note(
+                                f"{room.name}: heizt {rec['verhaeltnis']:.2f}× so lange wie das Modell "
+                                f"→ Korrektur ×{rec['faktor']:.2f}".replace(".", ",")
+                            )
+                        changed = True
+                        local_resume = dt_util.as_local(pr.resume_at)
+                        await self._set_room(
+                            room,
+                            act.night,
+                            f"Vorheizen pausiert, ≈ {pr.ahead_min} min zu früh, weiter ab {local_resume:%H:%M}",
+                        )
+                        target = act.night
             sinfo: dict[str, Any] = {
                 "korrektur": round(scal.factor, 2),
                 "messungen": scal.history[-3:],
@@ -1296,8 +1335,19 @@ class Controller:
                     why_not = "Modell lernt noch"
                 if goal - target >= preheat.MIN_STEP_K:
                     info.update(ziel=goal, plan=step.at, plan_entity=step.source)
+                    key = f"{room.room_id}@{step.at.isoformat()}"
+                    paused = self._preheat_paused.get(key)
                     if why_not:
                         info["kein_vorheizen"] = why_not
+                    elif paused is not None:
+                        # nach einer Pause zum neu berechneten Zeitpunkt weiterheizen
+                        resume_at = paused[0]
+                        info.update(start=resume_at, pausiert_bis=resume_at)
+                        if now >= resume_at - timedelta(minutes=1) and not blocked:
+                            del self._preheat_paused[key]
+                            self._preheat_done[key] = step.at
+                            changed = True
+                            await self._set_room(room, goal, f"Vorheizen fortgesetzt für {step.at:%H:%M}")
                     else:
                         minutes_until = (step.at - now).total_seconds() / 60
                         res = preheat.lead_time(lr, tin, target, goal, tout, minutes_until, max_lead, cal.factor)
@@ -1311,13 +1361,15 @@ class Controller:
                         if lead > 0:
                             start, due = preheat.schedule_start(now, step.at, lead)
                             info["start"] = start
-                            key = f"{room.room_id}@{step.at.isoformat()}"
                             if due and key not in self._preheat_done and not blocked and tin < goal - 0.1:
                                 self._preheat_done[key] = step.at
-                                hinweis = "" if res.reachable else ", reicht nicht ganz"
+                                hinweis = "" if res.reachable else ", reicht laut Modell nicht ganz"
                                 why = f"Vorheizen für {step.at:%H:%M}, ≈ {lead} min{hinweis}"
                                 if self.preheat_enabled:
                                     await self._set_room(room, goal, why)
+                                    self._preheat_active[room.room_id] = preheat.ActivePreheat(
+                                        step.at, goal, target, now, tin
+                                    )
                                 else:
                                     self._note(f"(Vorschlag) {room.name} → {goal:.1f} °C ({why})".replace(".", ",", 1))
                 elif target - goal >= preheat.MIN_STEP_K:
@@ -1351,6 +1403,10 @@ class Controller:
         for key, at in list(self._preheat_done.items()):
             if at < now - timedelta(hours=1):
                 del self._preheat_done[key]
+        for key, (_, at) in list(self._preheat_paused.items()):
+            if at < now - timedelta(hours=1):
+                del self._preheat_paused[key]
+                changed = True
         if changed:
             self._save()
 

@@ -213,6 +213,8 @@ class PreheatSensor(HeizungEntity, SensorEntity):
             "erwartet_c": i.get("erwartet"),
             "kein_vorheizen": i.get("kein_vorheizen"),
             "korrektur": i.get("korrektur"),
+            "pausiert_bis": i["pausiert_bis"].isoformat() if i.get("pausiert_bis") else None,
+            "nachsteuern_faktor": i.get("nachsteuern_faktor"),
             "letzte_messungen": i.get("messungen"),
         }
 

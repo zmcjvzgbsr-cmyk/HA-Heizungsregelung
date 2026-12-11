@@ -37,6 +37,8 @@ Eigene Integration, die einen modulierenden Gaskessel nach dem tatsächlichen W�
 - Die Integration liest aus den Scheduler-Plänen, wann ein Raum als Nächstes eine höhere Temperatur bekommt (z. B. 21 °C um 6:30), und rechnet mit dem Lernmodell aus, wie lange das Aufheizen dauert. Dabei kühlt der Raum bis zum Start mit der gelernten Rate weiter ab.
 - Zur berechneten Zeit wird der Raum früher auf die neue Temperatur gestellt, höchstens *Vorheizen: höchstens* Minuten vorher (Standard 180) plus *Vorheizen: Puffer* (Standard 10). Nicht bei Urlaub weg, wenn alle weg sind, während einer Rhythmus-Abwesenheit oder bei offenem Fenster.
 - Jedes echte Aufheizen (Sollwert steigt um mindestens 0,5 K) wird mitgestoppt und mit der Vorhersage verglichen. Daraus lernt jeder Raum einen Korrekturfaktor (Attribut `korrektur`, letzte Messungen in `letzte_messungen`).
+- Der Korrekturfaktor ist der Median der letzten fünf Messungen, so verzieht ein einzelner gestörter Vorgang ihn nicht. Messungen mit offenem Fenster, Duschen/Kochen oder offener Innentür zählen nicht.
+- Nachsteuern: Ab 30 Minuten nach dem Start wird gemessen, wie schnell der Raum tatsächlich warm wird. Wäre er damit mindestens 30 Minuten zu früh am Ziel, geht er zurück auf den alten Sollwert und heizt zum neu berechneten Zeitpunkt weiter (Attribut `pausiert_bis`). Die Messung fließt in den Korrekturfaktor ein.
 - Schalter *Vorausschauend aufheizen*: aus = nur Vorschläge im Protokoll, an = die Räume werden wirklich früher hochgestellt (zusammen mit *Eingriffe aktiv*).
 - Sensor je Raum *Vorheizen ab* (Zeitpunkt) mit Zieltemperatur, Planzeit, Vorlauf, erwarteter Temperatur und ob das Ziel in der erlaubten Zeit erreichbar ist. Die Karte zeigt „VORHEIZEN AB …“ im Raum.
 

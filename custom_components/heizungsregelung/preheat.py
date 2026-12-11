@@ -10,7 +10,11 @@ früher auf die neue Temperatur stellen.
   Aufheizrate. Gesucht ist der späteste Start, mit dem das Ziel pünktlich erreicht wird.
 - Korrektur: Das Modell schätzt die Heizleistung bei Störungen eher zu klein oder zu groß.
   Jedes echte Aufheizen (Sollwert steigt um mindestens 0,5 K) wird deshalb mitgestoppt und
-  mit der Vorhersage verglichen. Das Verhältnis fließt gleitend in einen Korrekturfaktor ein.
+  mit der Vorhersage verglichen. Der Korrekturfaktor ist der Median der letzten Verhältnisse,
+  damit einzelne gestörte Vorgänge (Tür offen, Besuch) ihn nicht verziehen.
+- Nachsteuern: Während des Vorheizens wird laufend nachgerechnet, wie schnell der Raum
+  tatsächlich warm wird. Ist er deutlich zu früh dran, geht er bis zu einem neuen Start
+  zurück auf den alten Sollwert.
 
 Absenken: Endet ein Komfort-Zeitraum (z. B. 21 °C bis 20:30), wird der Raum schon vorher auf
 die Absenktemperatur gestellt. Das Ventil schließt, der Raum zehrt von der gespeicherten Wärme
@@ -28,12 +32,18 @@ STEP_MIN = 5
 MIN_STEP_K = 0.5  # erst ab diesem Sollwertsprung lohnt Vorheizen
 HORIZON = timedelta(hours=12)
 REACHED_K = 0.2  # Better Thermostat regelt mit Toleranz, ganz genau wird das Ziel selten erreicht
-FACTOR_MIN, FACTOR_MAX = 0.5, 3.0
-FACTOR_ALPHA = 0.3
+FACTOR_MIN, FACTOR_MAX = 0.33, 3.0
+FACTOR_ALPHA = 0.3  # nur noch fürs Auskühlen
 EVENT_MIN_MINUTES = 15
 EVENT_MAX = timedelta(hours=12)
 HISTORY_LEN = 8
-RATIO_MIN, RATIO_MAX = 0.5, 2.0  # ein einzelner Vorgang verschiebt den Faktor höchstens so weit
+MEDIAN_N = 5  # Korrekturfaktor = Median der letzten so vielen Aufheizvorgänge
+RATIO_MIN, RATIO_MAX = 0.33, 3.0  # ein einzelner Vorgang wird auf diesen Bereich begrenzt
+COOL_RATIO_MIN, COOL_RATIO_MAX = 0.5, 2.0
+# Nachsteuern während des Vorheizens
+LIVE_MIN_MINUTES = 30  # frühestens so lange nach dem Start beurteilen
+LIVE_MIN_RISE = 0.3  # … und erst, wenn der Raum so viel wärmer geworden ist
+PAUSE_MIN = 30  # erst ab so viel Vorsprung pausieren
 
 
 class Model(Protocol):
@@ -171,9 +181,29 @@ class HeatEvent:
     predicted: float
 
 
+def _ratio_of(rec: dict[str, Any]) -> float | None:
+    """Verhältnis gemessen ÷ Modell eines gespeicherten Vorgangs (auch für Einträge aus 0.7/0.8)."""
+    r = rec.get("verhaeltnis")
+    if r is None:
+        try:
+            r = float(rec["gemessen_min"]) / float(rec["modell_min"])
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return None
+    try:
+        return max(RATIO_MIN, min(RATIO_MAX, float(r)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _median(values: list[float]) -> float:
+    v = sorted(values)
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
 @dataclass
 class Calibration:
-    """Korrekturfaktor je Raum aus echten Aufheizvorgängen (gemessen ÷ vorhergesagt)."""
+    """Korrekturfaktor je Raum aus echten Aufheizvorgängen (Median von gemessen ÷ vorhergesagt)."""
 
     factor: float = 1.0
     history: list[dict[str, Any]] = field(default_factory=list)
@@ -185,13 +215,39 @@ class Calibration:
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> Calibration:
         d = d or {}
-        try:
-            f = float(d.get("factor", 1.0))
-        except (TypeError, ValueError):
-            f = 1.0
-        if not RATIO_MIN <= f <= RATIO_MAX:
-            f = 1.0  # aus Version 0.7.0 übernommene Ausreißer verwerfen
-        return cls(f, list(d.get("history") or [])[-HISTORY_LEN:])
+        cal = cls(1.0, list(d.get("history") or [])[-HISTORY_LEN:])
+        if not cal._refresh():
+            try:
+                f = float(d.get("factor", 1.0))
+            except (TypeError, ValueError):
+                f = 1.0
+            cal.factor = f if 0.5 <= f <= 2.0 else 1.0  # Ausreißer aus 0.7.0 verwerfen
+        return cal
+
+    def _refresh(self) -> bool:
+        """Faktor aus den letzten Vorgängen neu berechnen; False, wenn es keine gibt."""
+        ratios = [r for rec in self.history[-MEDIAN_N:] if (r := _ratio_of(rec)) is not None]
+        if not ratios:
+            return False
+        self.factor = max(FACTOR_MIN, min(FACTOR_MAX, _median(ratios)))
+        return True
+
+    def add(self, start: datetime, tin: float, target: float, actual: float, predicted: float, how: str) -> dict:
+        """Einen gemessenen Vorgang aufnehmen und den Faktor neu berechnen."""
+        ratio = max(RATIO_MIN, min(RATIO_MAX, actual / predicted))
+        rec = {
+            "zeit": start.isoformat(timespec="minutes"),
+            "von": round(tin, 1),
+            "auf": round(target, 1),
+            "gemessen_min": round(actual),
+            "modell_min": round(predicted),
+            "verhaeltnis": round(ratio, 2),
+            "art": how,
+        }
+        self.history = (self.history + [rec])[-HISTORY_LEN:]
+        self._refresh()
+        rec["faktor"] = round(self.factor, 2)
+        return rec
 
     def observe(
         self,
@@ -213,20 +269,7 @@ class Calibration:
                 actual = (now - ev.start).total_seconds() / 60
                 if actual < EVENT_MIN_MINUTES or ev.predicted < EVENT_MIN_MINUTES:
                     return None
-                ratio = max(RATIO_MIN, min(RATIO_MAX, actual / ev.predicted))  # Ausreißer begrenzen
-                self.factor = max(
-                    FACTOR_MIN, min(FACTOR_MAX, (1 - FACTOR_ALPHA) * self.factor + FACTOR_ALPHA * ratio)
-                )
-                rec = {
-                    "zeit": ev.start.isoformat(timespec="minutes"),
-                    "von": round(ev.tin, 1),
-                    "auf": round(ev.target, 1),
-                    "gemessen_min": round(actual),
-                    "modell_min": round(ev.predicted),
-                    "faktor": round(self.factor, 2),
-                }
-                self.history = (self.history + [rec])[-HISTORY_LEN:]
-                return rec
+                return self.add(ev.start, ev.tin, ev.target, actual, ev.predicted, "aufgeheizt")
         if (
             ev is None
             and not blocked
@@ -240,6 +283,67 @@ class Calibration:
             if pred is not None:
                 self.event = HeatEvent(now, tin, target, pred)
         return None
+
+
+def live_factor(
+    model: Model, tin_start: float, tin_now: float, tout: float, elapsed_min: float
+) -> float | None:
+    """Wie schnell heizt der Raum gerade im Vergleich zum Modell? (>1 = langsamer)
+
+    None, solange zu wenig Zeit vergangen oder der Raum zu wenig wärmer geworden ist.
+    """
+    if elapsed_min < LIVE_MIN_MINUTES or tin_now - tin_start < LIVE_MIN_RISE:
+        return None
+    m = model.minutes_to_target(tin_start, tin_now, tout)
+    if not m or m < EVENT_MIN_MINUTES:
+        return None
+    return max(RATIO_MIN, min(RATIO_MAX, elapsed_min / m))
+
+
+@dataclass
+class ActivePreheat:
+    """Ein laufendes Vorheizen, das nachgesteuert wird."""
+
+    at: datetime  # Planzeitpunkt
+    goal: float
+    night: float  # Sollwert vor dem Vorheizen
+    start: datetime
+    tin_start: float
+
+
+@dataclass
+class PauseResult:
+    resume_at: datetime
+    ahead_min: int  # so viele Minuten wäre der Raum zu früh warm
+    lead_min: int  # neuer Vorlauf ab dem Planzeitpunkt
+    factor: float
+
+
+def check_pause(
+    model: Model,
+    act: ActivePreheat,
+    now: datetime,
+    tin: float,
+    tout: float,
+    max_lead: float,
+    puffer: float,
+) -> PauseResult | None:
+    """Ist der Raum so viel schneller als gedacht, dass Vorheizen pausieren sollte?"""
+    elapsed = (now - act.start).total_seconds() / 60
+    live = live_factor(model, act.tin_start, tin, tout, elapsed)
+    if live is None:
+        return None
+    minutes_until = (act.at - now).total_seconds() / 60
+    if minutes_until <= PAUSE_MIN:
+        return None
+    res = lead_time(model, tin, act.night, act.goal, tout, minutes_until, max_lead, live)
+    if not res.reachable:
+        return None
+    lead = res.lead_min + (int(puffer) if res.lead_min > 0 else 0)
+    ahead = int(minutes_until - lead)
+    if ahead < PAUSE_MIN:
+        return None
+    return PauseResult(act.at - timedelta(minutes=lead), ahead, lead, live)
 
 
 def schedule_start(now: datetime, at: datetime, lead_min: float) -> tuple[datetime, bool]:
@@ -316,7 +420,7 @@ class CoolCalibration:
             f = float(d.get("factor", 1.0))
         except (TypeError, ValueError):
             f = 1.0
-        if not RATIO_MIN <= f <= RATIO_MAX:
+        if not COOL_RATIO_MIN <= f <= COOL_RATIO_MAX:
             f = 1.0  # aus Version 0.7.0 übernommene Ausreißer verwerfen
         return cls(f, list(d.get("history") or [])[-HISTORY_LEN:])
 
@@ -341,7 +445,7 @@ class CoolCalibration:
                 drop = ev.tin - tin
                 if ev.predicted_drop < COOL_MIN_DROP:
                     return None
-                ratio = max(RATIO_MIN, min(RATIO_MAX, drop / ev.predicted_drop))  # Ausreißer begrenzen
+                ratio = max(COOL_RATIO_MIN, min(COOL_RATIO_MAX, drop / ev.predicted_drop))  # Ausreißer begrenzen
                 self.factor = max(0.3, min(FACTOR_MAX, (1 - FACTOR_ALPHA) * self.factor + FACTOR_ALPHA * ratio))
                 rec = {
                     "zeit": ev.start.isoformat(timespec="minutes"),

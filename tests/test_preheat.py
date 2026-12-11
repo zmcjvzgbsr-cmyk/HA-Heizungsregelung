@@ -94,7 +94,7 @@ def test_calibration_learns_factor():
         if rec:
             break
     assert rec["gemessen_min"] == pytest.approx(83, abs=2)  # 20,8 °C nach 84 min, Start in Minute 1
-    assert cal.factor == pytest.approx(0.7 + 0.3 * rec["gemessen_min"] / 60, abs=0.02)
+    assert cal.factor == pytest.approx(rec["gemessen_min"] / 60, abs=0.02)  # Median eines Vorgangs
     # Persistenz
     cal2 = Calibration.from_dict(cal.as_dict())
     assert cal2.factor == cal.factor and cal2.history == cal.history
@@ -184,3 +184,62 @@ def test_outlier_factors_are_reset_on_load():
     assert CoolCalibration.from_dict({"factor": 0.3}).factor == 1.0
     assert CoolCalibration.from_dict({"factor": 1.4}).factor == 1.4
     assert Calibration.from_dict({"factor": 0.85}).factor == 0.85
+
+
+# ---------------------------------------------------------------------- 0.8.1: Median und Nachsteuern
+from custom_components.heizungsregelung.preheat import (  # noqa: E402
+    ActivePreheat,
+    check_pause,
+    live_factor,
+)
+
+
+def test_median_ignores_single_outlier():
+    cal = Calibration()
+    t = NOW
+    for actual in (60, 62, 300, 58, 61):  # ein gestörter Vorgang (Tür offen) mit 5-facher Dauer
+        cal.add(t, 18.0, 20.0, actual, 60, "aufgeheizt")
+    assert cal.factor == pytest.approx(61 / 60, abs=0.02)
+    assert cal.history[-1]["verhaeltnis"] == pytest.approx(61 / 60, abs=0.01)
+
+
+def test_old_history_is_recalculated_on_load():
+    """Einträge aus 0.8.0 haben kein Verhältnis – es wird aus gemessen/Modell berechnet."""
+    old = {
+        "factor": 1.01,
+        "history": [
+            {"zeit": "x", "von": 18.1, "auf": 19.0, "gemessen_min": 96, "modell_min": 109, "faktor": 0.9},
+            {"zeit": "x", "von": 18.9, "auf": 20.0, "gemessen_min": 317, "modell_min": 143, "faktor": 1.23},
+            {"zeit": "x", "von": 18.2, "auf": 19.0, "gemessen_min": 63, "modell_min": 128, "faktor": 1.01},
+        ],
+    }
+    cal = Calibration.from_dict(old)
+    assert cal.factor == pytest.approx(96 / 109, abs=0.01)  # Median statt gleitendem Mittel
+    assert Calibration.from_dict({"factor": 1.4}).factor == 1.4  # ohne Messungen: gespeicherter Faktor
+
+
+def test_live_factor():
+    lr = model()
+    assert live_factor(lr, 18.0, 18.1, 0.0, 60) is None  # kaum wärmer
+    assert live_factor(lr, 18.0, 19.0, 0.0, 10) is None  # zu früh
+    m = lr.minutes_to_target(18.0, 19.0, 0.0)
+    f = live_factor(lr, 18.0, 19.0, 0.0, 40)
+    assert f == pytest.approx(40 / m, abs=0.01)
+
+
+def test_pause_when_room_heats_much_faster():
+    """Wannenbad-Fall vom 11.12.: Modell erwartet über 2 h, der Raum ist nach 40 min fast warm."""
+    lr = model()
+    at = NOW + timedelta(minutes=190)
+    act = ActivePreheat(at, 21.0, 18.0, NOW, 18.0)
+    now = NOW + timedelta(minutes=40)
+    pr = check_pause(lr, act, now, 20.6, 0.0, 180, 10)
+    assert pr is not None
+    assert pr.ahead_min >= 30 and pr.factor < 0.6
+    assert now < pr.resume_at < at
+    # Heizt der Raum wie erwartet oder langsamer, wird nicht pausiert
+    m = lr.minutes_to_target(18.0, 19.0, 0.0)
+    slow = check_pause(lr, act, NOW + timedelta(minutes=m * 1.2), 19.0, 0.0, 180, 10)
+    assert slow is None
+    # Kurz vor dem Planzeitpunkt nicht mehr pausieren
+    assert check_pause(lr, act, at - timedelta(minutes=25), 20.9, 0.0, 180, 10) is None
