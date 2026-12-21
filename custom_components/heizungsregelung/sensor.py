@@ -207,6 +207,7 @@ class PreheatSensor(HeizungEntity, SensorEntity):
             "ziel_temperatur": i.get("ziel"),
             "plan_zeitpunkt": plan.isoformat() if plan else None,
             "plan": i.get("plan_entity"),
+            "vorheizen_max_min": i.get("vorheizen_max"),
             "vorlauf_min": i.get("vorlauf_min"),
             "modell_min": i.get("modell_min"),
             "erreichbar": i.get("erreichbar"),

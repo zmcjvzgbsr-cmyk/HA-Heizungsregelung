@@ -79,7 +79,8 @@
               "temperature_sensor": "Room temperature sensor",
               "in_demand": "Counts towards demand",
               "heimkehr_boost": "Apply homecoming temperature",
-              "max_temperature": "Maximum temperature"
+              "max_temperature": "Maximum temperature",
+              "preheat_max": "Maximum preheat time"
             },
             "data_description": {
               "thermostat_type": "Manual: the integration creates a 'Thermostat-Stufe' select; the room is not controlled and does not count towards demand.",
@@ -90,7 +91,8 @@
               "temperature_sensor": "Optional. Otherwise the thermostat's current temperature.",
               "in_demand": "Off: room never calls for the boiler (e.g. hallway).",
               "heimkehr_boost": "On homecoming raise at least to the homecoming temperature.",
-              "max_temperature": "Optional. Higher setpoints are capped to this value."
+              "max_temperature": "Optional. Higher setpoints are capped to this value.",
+              "preheat_max": "Optional. Overrides the general preheat maximum for this room (e.g. a slow bathroom)."
             }
           },
           "oeffnungen": {
@@ -166,7 +168,8 @@
               "temperature_sensor": "Room temperature sensor",
               "in_demand": "Counts towards demand",
               "heimkehr_boost": "Apply homecoming temperature",
-              "max_temperature": "Maximum temperature"
+              "max_temperature": "Maximum temperature",
+              "preheat_max": "Maximum preheat time"
             },
             "data_description": {
               "thermostat_type": "Manual: the integration creates a 'Thermostat-Stufe' select; the room is not controlled and does not count towards demand.",
@@ -177,7 +180,8 @@
               "temperature_sensor": "Optional. Otherwise the thermostat's current temperature.",
               "in_demand": "Off: room never calls for the boiler (e.g. hallway).",
               "heimkehr_boost": "On homecoming raise at least to the homecoming temperature.",
-              "max_temperature": "Optional. Higher setpoints are capped to this value."
+              "max_temperature": "Optional. Higher setpoints are capped to this value.",
+              "preheat_max": "Optional. Overrides the general preheat maximum for this room (e.g. a slow bathroom)."
             }
           },
           "oeffnungen": {

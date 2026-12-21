@@ -12,9 +12,15 @@ früher auf die neue Temperatur stellen.
   Jedes echte Aufheizen (Sollwert steigt um mindestens 0,5 K) wird deshalb mitgestoppt und
   mit der Vorhersage verglichen. Der Korrekturfaktor ist der Median der letzten Verhältnisse,
   damit einzelne gestörte Vorgänge (Tür offen, Besuch) ihn nicht verziehen.
-- Nachsteuern: Während des Vorheizens wird laufend nachgerechnet, wie schnell der Raum
-  tatsächlich warm wird. Ist er deutlich zu früh dran, geht er bis zu einem neuen Start
-  zurück auf den alten Sollwert.
+- Nachsteuern: Während des Vorheizens wird nachgerechnet, wie schnell der Raum tatsächlich
+  warm wird (frühestens nach 45 min; der gemessene Wert wird mit dem gelernten Faktor gemittelt,
+  weil die Luft am Anfang oft schneller warm wird als der ganze Raum). Ist er deutlich zu früh
+  dran, geht er zurück auf den alten Sollwert. Während der Pause wird der neue Start laufend
+  mit der aktuellen Raumtemperatur nachgerechnet – heizt der Heizkörper nach, geht es später
+  weiter, kühlt der Raum schneller aus, früher.
+- Gelernt wird nur aus vollständigen Aufheizvorgängen. Die Prüfungen beim Vorheizen und das
+  kurze Restaufheizen nach einer Pause werden zwar protokolliert, zählen aber nicht zum Median –
+  sie sehen schneller aus, als der Raum wirklich ist.
 
 Absenken: Endet ein Komfort-Zeitraum (z. B. 21 °C bis 20:30), wird der Raum schon vorher auf
 die Absenktemperatur gestellt. Das Ventil schließt, der Raum zehrt von der gespeicherten Wärme
@@ -36,14 +42,19 @@ FACTOR_MIN, FACTOR_MAX = 0.33, 3.0
 FACTOR_ALPHA = 0.3  # nur noch fürs Auskühlen
 EVENT_MIN_MINUTES = 15
 EVENT_MAX = timedelta(hours=12)
-HISTORY_LEN = 8
+HISTORY_LEN = 12
 MEDIAN_N = 5  # Korrekturfaktor = Median der letzten so vielen Aufheizvorgänge
 RATIO_MIN, RATIO_MAX = 0.33, 3.0  # ein einzelner Vorgang wird auf diesen Bereich begrenzt
 COOL_RATIO_MIN, COOL_RATIO_MAX = 0.5, 2.0
 # Nachsteuern während des Vorheizens
-LIVE_MIN_MINUTES = 30  # frühestens so lange nach dem Start beurteilen
+LIVE_MIN_MINUTES = 45  # frühestens so lange nach dem Start beurteilen
 LIVE_MIN_RISE = 0.3  # … und erst, wenn der Raum so viel wärmer geworden ist
 PAUSE_MIN = 30  # erst ab so viel Vorsprung pausieren
+ART_FULL = "aufgeheizt"
+ART_LIVE = "beim Vorheizen"
+ART_AFTER_PAUSE = "nach Pause"
+NOT_COUNTED = {ART_LIVE, ART_AFTER_PAUSE}  # protokolliert, aber nicht im Median
+RESUME_MARK = timedelta(minutes=5)  # so lange gilt die Markierung „nach Pause“ für den nächsten Vorgang
 
 
 class Model(Protocol):
@@ -179,6 +190,12 @@ class HeatEvent:
     tin: float
     target: float
     predicted: float
+    art: str = ART_FULL
+
+
+def counts(rec: dict[str, Any]) -> bool:
+    """Zählt dieser gespeicherte Vorgang zum Korrekturfaktor?"""
+    return rec.get("art") not in NOT_COUNTED
 
 
 def _ratio_of(rec: dict[str, Any]) -> float | None:
@@ -208,9 +225,14 @@ class Calibration:
     factor: float = 1.0
     history: list[dict[str, Any]] = field(default_factory=list)
     event: HeatEvent | None = None
+    resumed_at: datetime | None = None  # Vorheizen wurde gerade nach einer Pause fortgesetzt
 
     def as_dict(self) -> dict[str, Any]:
         return {"factor": self.factor, "history": self.history}
+
+    def mark_resume(self, now: datetime) -> None:
+        """Der nächste Aufheizvorgang ist ein Restaufheizen nach einer Pause."""
+        self.resumed_at = now
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> Calibration:
@@ -226,7 +248,7 @@ class Calibration:
 
     def _refresh(self) -> bool:
         """Faktor aus den letzten Vorgängen neu berechnen; False, wenn es keine gibt."""
-        ratios = [r for rec in self.history[-MEDIAN_N:] if (r := _ratio_of(rec)) is not None]
+        ratios = [r for rec in self.history if counts(rec) and (r := _ratio_of(rec)) is not None][-MEDIAN_N:]
         if not ratios:
             return False
         self.factor = max(FACTOR_MIN, min(FACTOR_MAX, _median(ratios)))
@@ -247,6 +269,7 @@ class Calibration:
         self.history = (self.history + [rec])[-HISTORY_LEN:]
         self._refresh()
         rec["faktor"] = round(self.factor, 2)
+        rec["gewertet"] = how not in NOT_COUNTED
         return rec
 
     def observe(
@@ -269,7 +292,7 @@ class Calibration:
                 actual = (now - ev.start).total_seconds() / 60
                 if actual < EVENT_MIN_MINUTES or ev.predicted < EVENT_MIN_MINUTES:
                     return None
-                return self.add(ev.start, ev.tin, ev.target, actual, ev.predicted, "aufgeheizt")
+                return self.add(ev.start, ev.tin, ev.target, actual, ev.predicted, ev.art)
         if (
             ev is None
             and not blocked
@@ -281,8 +304,18 @@ class Calibration:
         ):
             pred = predict(tin, target)
             if pred is not None:
-                self.event = HeatEvent(now, tin, target, pred)
+                after_pause = self.resumed_at is not None and now - self.resumed_at <= RESUME_MARK
+                self.event = HeatEvent(now, tin, target, pred, ART_AFTER_PAUSE if after_pause else ART_FULL)
+                self.resumed_at = None
+        if self.resumed_at is not None and now - self.resumed_at > RESUME_MARK:
+            self.resumed_at = None
         return None
+
+
+def blend(live: float, learned: float) -> float:
+    """Live-Messung und gelernten Faktor mitteln (geometrisch, damit 0,5× und 2× gleich wiegen)."""
+    learned = max(FACTOR_MIN, min(FACTOR_MAX, learned))
+    return max(FACTOR_MIN, min(FACTOR_MAX, (live * learned) ** 0.5))
 
 
 def live_factor(
@@ -316,7 +349,52 @@ class PauseResult:
     resume_at: datetime
     ahead_min: int  # so viele Minuten wäre der Raum zu früh warm
     lead_min: int  # neuer Vorlauf ab dem Planzeitpunkt
-    factor: float
+    factor: float  # gemittelter Faktor, mit dem gerechnet wurde
+    live: float  # reine Live-Messung
+
+
+@dataclass
+class PausedPreheat:
+    """Ein pausiertes Vorheizen; der Neustart wird laufend nachgerechnet."""
+
+    resume_at: datetime
+    at: datetime  # Planzeitpunkt
+    factor: float = 1.0
+    night: float | None = None
+    goal: float | None = None
+    announced: datetime | None = None  # zuletzt im Protokoll genannter Neustart
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "weiter_ab": self.resume_at.isoformat(),
+            "plan": self.at.isoformat(),
+            "faktor": self.factor,
+            "nacht": self.night,
+            "ziel": self.goal,
+            "angekuendigt": None if self.announced is None else self.announced.isoformat(),
+        }
+
+    @classmethod
+    def from_stored(cls, v: Any) -> PausedPreheat | None:
+        """Gespeicherte Pause laden (0.8.1 speicherte nur [weiter ab, Planzeit])."""
+        try:
+            if isinstance(v, (list, tuple)):
+                a, b = _parse(v[0]), _parse(v[1])
+                return cls(a, b, announced=a) if a and b else None
+            a, b = _parse(v.get("weiter_ab")), _parse(v.get("plan"))
+            if not a or not b:
+                return None
+            night, goal = v.get("nacht"), v.get("ziel")
+            return cls(
+                a,
+                b,
+                float(v.get("faktor") or 1.0),
+                None if night is None else float(night),
+                None if goal is None else float(goal),
+                _parse(v.get("angekuendigt")) or a,
+            )
+        except (TypeError, ValueError, IndexError, AttributeError):
+            return None
 
 
 def check_pause(
@@ -327,6 +405,7 @@ def check_pause(
     tout: float,
     max_lead: float,
     puffer: float,
+    learned: float = 1.0,
 ) -> PauseResult | None:
     """Ist der Raum so viel schneller als gedacht, dass Vorheizen pausieren sollte?"""
     elapsed = (now - act.start).total_seconds() / 60
@@ -336,14 +415,41 @@ def check_pause(
     minutes_until = (act.at - now).total_seconds() / 60
     if minutes_until <= PAUSE_MIN:
         return None
-    res = lead_time(model, tin, act.night, act.goal, tout, minutes_until, max_lead, live)
+    factor = blend(live, learned)
+    res = lead_time(model, tin, act.night, act.goal, tout, minutes_until, max_lead, factor)
     if not res.reachable:
         return None
     lead = res.lead_min + (int(puffer) if res.lead_min > 0 else 0)
     ahead = int(minutes_until - lead)
     if ahead < PAUSE_MIN:
         return None
-    return PauseResult(act.at - timedelta(minutes=lead), ahead, lead, live)
+    return PauseResult(act.at - timedelta(minutes=lead), ahead, lead, factor, live)
+
+
+def resume_time(
+    model: Model,
+    paused: PausedPreheat,
+    now: datetime,
+    tin: float,
+    tout: float,
+    max_lead: float,
+    puffer: float,
+) -> datetime:
+    """Neustart einer Pause mit der aktuellen Raumtemperatur neu berechnen.
+
+    Steigt der Raum in der Pause weiter (Heizkörper gibt Restwärme ab), verschiebt sich der
+    Neustart nach hinten; kühlt er schneller aus als gedacht, nach vorn – nie vor jetzt.
+    """
+    if paused.goal is None:
+        return paused.resume_at
+    minutes_until = (paused.at - now).total_seconds() / 60
+    if minutes_until <= 0:
+        return now
+    res = lead_time(model, tin, paused.night, paused.goal, tout, minutes_until, max_lead, paused.factor)
+    if not res.reachable:
+        return now
+    lead = min(int(minutes_until), res.lead_min + (int(puffer) if res.lead_min > 0 else 0))
+    return max(now, paused.at - timedelta(minutes=lead))
 
 
 def schedule_start(now: datetime, at: datetime, lead_min: float) -> tuple[datetime, bool]:

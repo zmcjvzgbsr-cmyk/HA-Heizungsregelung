@@ -29,6 +29,7 @@ CONF_ROOM_INNER_DOORS = "inner_door_sensors"  # Innentüren (nur Lernmodell und 
 INNER_DOOR_HOLD_MIN = 15  # so lange nach dem Schließen einer Innentür gilt der Raum noch als gestört
 CONF_ROOM_IN_DEMAND = "in_demand"
 CONF_ROOM_MAX_TEMP = "max_temperature"
+CONF_ROOM_PREHEAT_MAX = "preheat_max"  # Minuten, leer = allgemeiner Wert
 # Ausnahme bei Abwesenheit (z. B. Kinderzimmer nachmittags)
 CONF_ROOM_EXC_ENABLED = "away_exception"
 CONF_ROOM_EXC_START = "away_exception_start"

@@ -41,6 +41,7 @@ from .const import (
     CONF_ROOM_ID,
     CONF_ROOM_IN_DEMAND,
     CONF_ROOM_MAX_TEMP,
+    CONF_ROOM_PREHEAT_MAX,
     CONF_ROOM_NAME,
     CONF_ROOM_REMIND,
     CONF_ROOM_REMIND_HUMIDITY,
@@ -66,6 +67,7 @@ SECTIONS = {
     "grund": [
         CONF_ROOM_NAME, CONF_ROOM_TYPE, CONF_ROOM_CLIMATE, CONF_ROOM_LEVELS, CONF_ROOM_RADIATORS,
         CONF_ROOM_VALVE, CONF_ROOM_SENSOR, CONF_ROOM_IN_DEMAND, CONF_ROOM_HEIMKEHR, CONF_ROOM_MAX_TEMP,
+        CONF_ROOM_PREHEAT_MAX,
     ],
     "oeffnungen": [CONF_ROOM_WINDOWS, CONF_ROOM_DOORS, CONF_ROOM_INNER_DOORS],
     "ausnahme": [
@@ -187,6 +189,11 @@ def _room_schema(d: dict[str, Any]) -> vol.Schema:
             _req(CONF_ROOM_IN_DEMAND, d): selector.BooleanSelector(),
             _req(CONF_ROOM_HEIMKEHR, d): selector.BooleanSelector(),
             _opt(CONF_ROOM_MAX_TEMP, d): _temp(),
+            _opt(CONF_ROOM_PREHEAT_MAX, d): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=15, max=600, step=15, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX
+                )
+            ),
         }
     )
     contacts = selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor", multiple=True))

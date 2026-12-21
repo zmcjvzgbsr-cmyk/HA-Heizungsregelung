@@ -79,7 +79,8 @@
               "temperature_sensor": "Raumtemperatur-Sensor",
               "in_demand": "Zählt zum Heizbedarf",
               "heimkehr_boost": "Heimkehrtemperatur anwenden",
-              "max_temperature": "Höchsttemperatur"
+              "max_temperature": "Höchsttemperatur",
+              "preheat_max": "Vorheizen höchstens"
             },
             "data_description": {
               "thermostat_type": "Handthermostat: Die Integration legt eine Auswahl „Thermostat-Stufe“ an; der Raum regelt nichts und zählt nicht zum Heizbedarf.",
@@ -90,7 +91,8 @@
               "temperature_sensor": "Optional. Sonst die Ist-Temperatur des Thermostats.",
               "in_demand": "Aus: Raum fordert den Kessel nie an (z. B. Flur).",
               "heimkehr_boost": "Beim Heimkommen mindestens auf die Heimkehrtemperatur stellen.",
-              "max_temperature": "Optional. Höhere Sollwerte werden auf diesen Wert begrenzt."
+              "max_temperature": "Optional. Höhere Sollwerte werden auf diesen Wert begrenzt.",
+              "preheat_max": "Optional. Ersetzt für diesen Raum den allgemeinen Höchstvorlauf beim Vorheizen (z. B. ein langsames Bad)."
             }
           },
           "oeffnungen": {
@@ -166,7 +168,8 @@
               "temperature_sensor": "Raumtemperatur-Sensor",
               "in_demand": "Zählt zum Heizbedarf",
               "heimkehr_boost": "Heimkehrtemperatur anwenden",
-              "max_temperature": "Höchsttemperatur"
+              "max_temperature": "Höchsttemperatur",
+              "preheat_max": "Vorheizen höchstens"
             },
             "data_description": {
               "thermostat_type": "Handthermostat: Die Integration legt eine Auswahl „Thermostat-Stufe“ an; der Raum regelt nichts und zählt nicht zum Heizbedarf.",
@@ -177,7 +180,8 @@
               "temperature_sensor": "Optional. Sonst die Ist-Temperatur des Thermostats.",
               "in_demand": "Aus: Raum fordert den Kessel nie an (z. B. Flur).",
               "heimkehr_boost": "Beim Heimkommen mindestens auf die Heimkehrtemperatur stellen.",
-              "max_temperature": "Optional. Höhere Sollwerte werden auf diesen Wert begrenzt."
+              "max_temperature": "Optional. Höhere Sollwerte werden auf diesen Wert begrenzt.",
+              "preheat_max": "Optional. Ersetzt für diesen Raum den allgemeinen Höchstvorlauf beim Vorheizen (z. B. ein langsames Bad)."
             }
           },
           "oeffnungen": {
