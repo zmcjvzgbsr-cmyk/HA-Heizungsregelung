@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover - ältere Versionen
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
-from homeassistant.helpers import selector
+from homeassistant.helpers import label_registry as lr, selector
 from homeassistant.util import slugify
 
 from .const import (
@@ -115,8 +115,28 @@ def _req(key: str, d: dict[str, Any]) -> vol.Required:
     return vol.Required(key, default=default)
 
 
+def _label_selector(hass: HomeAssistant, d: dict[str, Any]) -> selector.SelectSelector:
+    """Label-Auswahl als einfache Liste (Name sichtbar, Label-ID gespeichert).
+
+    Die eingebaute Label-Auswahl zeigt in neueren Frontends bei gespeicherten Werten
+    „Unbekanntes Element“ und lässt sich in Optionsdialogen nicht immer öffnen.
+    """
+    labels = sorted(lr.async_get(hass).async_list_labels(), key=lambda la: la.name.casefold())
+    options = [selector.SelectOptionDict(value=la.label_id, label=la.name) for la in labels]
+    known = {o["value"] for o in options}
+    for key in (CONF_LABEL_ALLTAG, CONF_LABEL_URLAUB):  # gespeicherte, inzwischen gelöschte Label nicht verlieren
+        value = d.get(key)
+        if value and value not in known:
+            options.append(selector.SelectOptionDict(value=value, label=f"{value} (nicht gefunden)"))
+            known.add(value)
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN)
+    )
+
+
 def _base_schema(hass: HomeAssistant, d: dict[str, Any]) -> vol.Schema:
     notify = sorted(f"notify.{s}" for s in hass.services.async_services_for_domain("notify"))
+    labels = _label_selector(hass, d)
     return vol.Schema(
         {
             _req(CONF_BOILER, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
@@ -129,8 +149,8 @@ def _base_schema(hass: HomeAssistant, d: dict[str, Any]) -> vol.Schema:
             _opt(CONF_PERSONS, d): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="person", multiple=True)
             ),
-            _opt(CONF_LABEL_ALLTAG, d): selector.LabelSelector(),
-            _opt(CONF_LABEL_URLAUB, d): selector.LabelSelector(),
+            _opt(CONF_LABEL_ALLTAG, d): labels,
+            _opt(CONF_LABEL_URLAUB, d): labels,
             _opt(CONF_ABWESEND_PLAN, d): selector.EntitySelector(selector.EntitySelectorConfig(domain="switch")),
             _opt(CONF_NOTIFY, d): selector.SelectSelector(
                 selector.SelectSelectorConfig(

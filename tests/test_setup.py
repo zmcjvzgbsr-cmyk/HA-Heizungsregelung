@@ -275,3 +275,32 @@ def test_history_samples_use_all_contacts() -> None:
     assert samples[15].window_open and samples[45].window_open and not samples[55].window_open
     assert not samples[55].disturbed and samples[62].disturbed
     assert samples[64 + INNER_DOOR_HOLD_MIN].disturbed and not samples[66 + INNER_DOOR_HOLD_MIN].disturbed
+
+
+async def test_settings_list_labels_by_name(hass: HomeAssistant) -> None:
+    """0.8.3: Label werden als Liste mit Namen angeboten (statt „Unbekanntes Element“)."""
+    _states(hass)
+    reg = lr.async_get(hass)
+    reg.async_create("Heizplan Alltag")
+    reg.async_create("Heizplan Urlaub")
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"boiler_climate": "climate.remeha", "label_alltag": "heizplan_alltag"},
+    )
+    assert result["type"] == "create_entry", result
+    await asyncio.wait_for(hass.async_block_till_done(), 30)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    # ein gespeichertes Label, das es nicht mehr gibt, bleibt auswählbar
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "label_urlaub": "alt_geloescht"})
+    await asyncio.wait_for(hass.async_block_till_done(), 30)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
+    assert result["type"] == "form", result
+    schema = {str(k): v for k, v in result["data_schema"].schema.items()}
+    options = schema["label_alltag"].config["options"]
+    assert {"value": "heizplan_alltag", "label": "Heizplan Alltag"} in options
+    assert {"value": "heizplan_urlaub", "label": "Heizplan Urlaub"} in options
+    assert {"value": "alt_geloescht", "label": "alt_geloescht (nicht gefunden)"} in options
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
